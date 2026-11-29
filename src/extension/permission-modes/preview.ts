@@ -2,6 +2,7 @@ import type { PreviewLine } from '../../tui/permission-dialog.ts';
 import { literal } from '../../tui/text.ts';
 import { parseWebUrl } from '../../tools/web-fetch.ts';
 import { isMcpResourceTool } from './mcp-resources.ts';
+import { shellForTool } from '../../tools/shells.ts';
 
 const MAX_FILE_PREVIEW = 12_000;
 const actions = new Map([
@@ -16,9 +17,11 @@ function previewText(value: string, color?: PreviewLine['color'], prefix = ''): 
 }
 
 export function previewToolCall(toolName: string, input: Record<string, unknown>): { title: string; preview: PreviewLine[] } {
-  if (['bash', 'background', 'terminal'].includes(toolName)) {
+  if (['bash', 'powershell', 'background', 'terminal'].includes(toolName)) {
     if (typeof input.command === 'string') return {
-      title: toolName === 'background' ? 'Start a background command?' : 'Run shell command?',
+      title: shellForTool(toolName) === 'powershell'
+        ? (toolName === 'background' ? 'Start a background PowerShell command?' : 'Run PowerShell command?')
+        : (toolName === 'background' ? 'Start a background command?' : 'Run shell command?'),
       preview: [{ text: input.command }],
     };
     if (toolName === 'terminal' && typeof input.input === 'string') return {

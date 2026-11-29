@@ -4,6 +4,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isProtectedWrite, isWithin } from '../extension/permission-modes/paths.ts';
 import type { Args, Tool } from '../types/index.ts';
 import { object, withLspClient } from './lsp-client.ts';
+import { resolveExternalExecutable as resolveLspServer } from './executable.ts';
+export { resolveLspServer };
 
 export const LSP_FLAG = 'bi-lsp-server';
 const MAX_FILE = 128 * 1024;
@@ -20,18 +22,6 @@ export const validLspArgs = (input: unknown): input is LspArgs => {
     typeof args.language_id === 'string' && /^[a-zA-Z0-9_+.-]{1,40}$/.test(args.language_id) && actions.includes(args.action as Action) &&
     (args.action === 'diagnostics' ? args.line === undefined && args.character === undefined : coordinate(args.line) && coordinate(args.character));
 };
-
-/** Only an existing, explicitly selected executable outside the workspace. */
-export async function resolveLspServer(input: unknown, cwd: string): Promise<string | undefined> {
-  if (typeof input !== 'string' || !path.isAbsolute(input) || input.includes('\0')) return;
-  try {
-    const root = await fs.realpath(cwd);
-    const executable = await fs.realpath(input);
-    if (isWithin(root, executable) || isWithin(path.resolve(cwd), path.resolve(input)) || !(await fs.stat(executable)).isFile()) return;
-    await fs.access(executable, constants.X_OK);
-    return executable;
-  } catch { return undefined; }
-}
 
 function allowedPath(root: string, file: string): boolean {
   return isWithin(root, file) && !isProtectedWrite(file) && !path.relative(root, file).split(path.sep)

@@ -3,7 +3,7 @@ import { Text } from '@earendil-works/pi-tui';
 import { ASCII, literal } from './text.ts';
 
 const labels = new Map([
-  ['read', 'Read'], ['write', 'Write'], ['edit', 'Edit'], ['bash', 'Bash'],
+  ['read', 'Read'], ['write', 'Write'], ['edit', 'Edit'], ['bash', 'Bash'], ['powershell', 'PowerShell'],
   ['grep', 'Search'], ['find', 'Find'], ['ls', 'List'], ['apply_patch', 'Patch'],
 ]);
 
@@ -15,8 +15,8 @@ export function toolPresentation(name: string): ToolRenderers {
   return {
     renderShell: 'self',
     renderCall(args, theme, ctx) {
-      const { command, path, query, name } = (args ?? {}) as Record<string, unknown>;
-      const operand = command ?? path ?? query ?? name;
+      const { command, path, pattern, query, name } = (args ?? {}) as Record<string, unknown>;
+      const operand = command ?? pattern ?? query ?? path ?? name;
       const location = typeof operand === 'string' && operand ? `(${literal(operand.slice(0, 150))}${operand.length > 150 ? '...' : ''})` : '';
       return new Text(theme.fg(ctx.isError ? 'error' : 'accent', marker) + ' ' + theme.bold(label) + theme.fg('muted', location), 0, 0);
     },

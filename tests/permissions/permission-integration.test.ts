@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createPermissionModes, type PermissionMode } from '../../src/extension/permission-modes/index.ts';
 import { decidePermission } from '../../src/extension/permission-modes/policy.ts';
+import { shellForTool } from '../../src/tools/shells.ts';
 import { planNotePath, writePlanNote } from '../../src/extension/permission-modes/plan-note.ts';
 import { installTui } from '../../src/tui/index.ts';
 
@@ -334,14 +335,15 @@ test('git commit combines approvals and binds them to one exact call', async () 
     const collision = { command: 'pwd' };
     assert.equal(await h.emit('tool_call', { toolName: 'bash', toolCallId: 'collision', input: collision }, ctx), undefined);
     assert.equal((await h.tools.get('background').execute('collision', collision, undefined, undefined, ctx)).isError, true);
-    const terminalArgs = { command: 'read -r line' };
+    const usesPowerShell = shellForTool('terminal') === 'powershell';
+    const terminalArgs = { command: usesPowerShell ? '[Console]::ReadLine()' : 'read -r line' };
     assert.equal(await h.emit('tool_call', { toolName: 'terminal', toolCallId: 'terminal-start', input: terminalArgs }, ctx), undefined);
     const terminal = await h.tools.get('terminal').execute('terminal-start', terminalArgs, undefined, undefined, ctx);
     assert.equal(terminal.isError, undefined);
     const terminalInput = { processId: terminal.details.metadata.processId, input: 'done\n' };
     assert.equal(await h.emit('tool_call', { toolName: 'terminal', toolCallId: 'terminal-input', input: terminalInput }, ctx), undefined);
     assert.equal((await h.tools.get('terminal').execute('terminal-input', terminalInput, undefined, undefined, ctx)).isError, undefined);
-    const background = { command: 'true' };
+    const background = { command: usesPowerShell ? 'exit 0' : 'true' };
     assert.equal(await h.emit('tool_call', { toolName: 'background', toolCallId: 'background-start', input: background }, ctx), undefined);
     assert.equal((await h.tools.get('background').execute('background-start', background, undefined, undefined, ctx)).isError, undefined);
     assert.equal(extraConfirmations, 0);

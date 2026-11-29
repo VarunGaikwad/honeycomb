@@ -141,10 +141,23 @@ This is not a usage log. See the [tool parity matrix](plan/tools/tool-parity.md)
 
 `glob` lists files matching a relative pattern such as `src/**/*.ts`, with an
 optional workspace subdirectory as its search root. Patterns support `*`, `?`,
-and `**` as a path component. Unlike `find` (name substring) and `grep` (literal
-contents), it matches relative paths without reading file contents. It skips
+and `**` as a path component. `find` searches names by substring. `glob` skips
 symlinks, protected paths, and `.pi`/`.bi` state directories, and bounds both the
 scan and the results. It does not parse project `.gitignore` files.
+
+`grep` searches a workspace file or directory and returns matching lines as
+`path:line:text`. Supply exactly one of `query` and `pattern`.
+
+| Call | Matches |
+| --- | --- |
+| `{"query":"foo\|bar"}` | The literal text `foo\|bar`, including the pipe |
+| `{"pattern":"foo\|bar"}` | Lines containing `foo` or `bar` |
+| `{"path":"src","query":"TODO","glob":"*.{ts,tsx}","-i":true}` | Case-insensitive literal text in TypeScript and TSX files under `src` |
+
+Regex and filtered searches use ripgrep from Pi's agent `bin` directory or
+`PATH`. They follow ripgrep's traversal and file selection rules. Use `type`
+for a named ripgrep file type. Plain literal search also works without ripgrep
+and includes hidden and ignored files. All searches honor `filesystem.maxGrepMatches`.
 
 `notebook_edit` edits the source of one existing cell in a local nbformat 4
 `.ipynb` file (up to 1 MiB). Read the notebook first, then provide `path`,
@@ -245,6 +258,17 @@ text-only mode. Check which server a project config selects before approving.
 
 ### Tool execution safety
 
+On Windows, `powershell` runs native PowerShell commands, preferring PowerShell
+7 (`pwsh.exe`) and falling back to Windows PowerShell. `bash` is available
+when Pi can locate a working POSIX shell. `background` and `terminal` prefer
+PowerShell on Windows and name the selected shell in their descriptions.
+On Linux and macOS these shell tools use `/bin/sh -c`. On every platform
+`run_code` passes JavaScript directly to the current Node executable.
+
+PowerShell commands require one-time approval and honor matching deny rules,
+including when started through `background` or `terminal`. Plan and No prompts
+modes block PowerShell execution.
+
 Shell, background, terminal, and code-execution tools require either an
 `allowCommand` policy supplied to `createExecutionTools()` or per-command
 approval through the tool context. Destructive filesystem and Git operations
@@ -254,8 +278,8 @@ the extension has no UI or configured policy.
 Managed process IDs and output belong to the Pi session that started them.
 Session replacement, branch changes, and shutdown (including reload) retire
 those IDs and cancel in-flight execution. Honeycomb closes its process pipes and
-terminates still-running managed process groups on POSIX. This is not a sandbox:
-commands that leave their process group or outlive its exited leader are not
+terminates still-running managed process groups on POSIX and process trees on Windows.
+Commands that leave their process group or outlive its exited leader are not
 covered by cleanup.
 
 ### Low-code configuration

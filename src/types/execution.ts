@@ -14,5 +14,5 @@ export interface ExecutionOptions {
   /** Maximum captured and returned output characters. Defaults to the bi config. */
   maxOutputChars?: number;
   /** Optional command policy. Deny by default only when this callback rejects. */
-  allowCommand?: (command: string, context: ToolContext) => boolean | Promise<boolean>;
+  allowCommand?: (command: string, context: ToolContext, shell?: 'bash' | 'powershell' | 'node') => boolean | Promise<boolean>;
 }

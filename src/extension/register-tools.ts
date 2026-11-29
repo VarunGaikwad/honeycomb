@@ -3,6 +3,8 @@ import { Type } from 'typebox';
 import { readTodos, TODO_ENTRY } from '../commands/tasks.ts';
 import { askQuestion } from './ask-user.ts';
 import { createToolSystem } from '../tools/index.ts';
+import { nodeCommandPreview } from '../tools/execution.ts';
+import { availableShellTool, shellForTool } from '../tools/shells.ts';
 import type { AskResult, DispatchResult, ToolContext } from '../types/index.ts';
 import type { PermissionController } from './permission-modes/index.ts';
 import { decidePermission } from './permission-modes/policy.ts';
@@ -54,6 +56,8 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
   });
   pi.on?.('session_start', async (_event, ctx) => {
     retireProcesses(true);
+    const active = pi.getActiveTools?.();
+    if (active?.some(name => !availableShellTool(name))) pi.setActiveTools(active.filter(name => availableShellTool(name)));
     clearLspSelection(pi);
     if (registry.has('web_fetch') && permissionModes && ctx.hasUI && ctx.isProjectTrusted?.() &&
         !['plan', 'dontAsk'].includes(permissionModes.mode) && pi.getFlag?.(WEB_FETCH_FLAG) === true) {
@@ -132,7 +136,7 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
       ...(['ask_user', 'todo', 'edit', 'write', 'apply_patch', 'undo', 'notebook_edit'].includes(tool.name) ? { executionMode: 'sequential' as const } : {}),
       ...toolPresentation(tool.name),
       async execute(toolCallId, params, callSignal, _onUpdate, ctx) {
-        const lifetime = ['bash', 'background', 'terminal', 'run_code', 'process', 'kill', 'lsp', 'web_fetch', 'web_search'].includes(tool.name)
+        const lifetime = ['bash', 'powershell', 'background', 'terminal', 'run_code', 'process', 'kill', 'grep', 'lsp', 'web_fetch', 'web_search'].includes(tool.name)
           ? sessionLifetime.signal : undefined;
         const signal = lifetime && callSignal ? AbortSignal.any([callSignal, lifetime]) : lifetime ?? callSignal;
         activeContext = ctx;
@@ -208,16 +212,17 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
             return confirm(`Confirm ${operation}`, target);
           },
           confirmSensitiveRead: description => confirm('Allow sensitive Git diff?', description),
-          confirmCommand: command => {
+          confirmCommand: (command, shell) => {
             const args = params as Record<string, unknown>;
             const expected = tool.name === 'terminal' && typeof args.input === 'string'
               ? `Send terminal input to ${args.processId}:\n${args.input}`
               : tool.name === 'run_code' && typeof args.code === 'string'
-                ? `node --input-type=module -e '${args.code.replaceAll("'", "'\\''")}'`
+                ? nodeCommandPreview(args.code)
                 : args.command;
-            if (command !== expected || signal?.aborted) return Promise.resolve(false);
+            const expectedShell = tool.name === 'run_code' ? 'node' : shellForTool(tool.name);
+            if (command !== expected || shell !== expectedShell || signal?.aborted) return Promise.resolve(false);
             const approved = permissionModes?.consumeCommitApproval?.(toolCallId, ctx, args, tool.name);
-            return approved === undefined ? confirm('Run shell command?', command) : Promise.resolve(approved);
+            return approved === undefined ? confirm(shell === 'powershell' ? 'Run PowerShell command?' : 'Run shell command?', command) : Promise.resolve(approved);
           },
           ...(['edit', 'write', 'apply_patch', 'undo'].includes(tool.name) ? undoContext(ctx, signal) : {}),
           ...(tool.name === 'notebook_edit' ? {

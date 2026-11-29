@@ -4,6 +4,7 @@ import path from 'node:path';
 import { MAX_UNDO_FILE_BYTES, type UndoJournal } from './undo-journal.ts';
 import { writeUnlinkedFile } from './write-file.ts';
 import { createGlobTool } from './glob.ts';
+import { createGrepTool } from './grep.ts';
 import { createNotebookTool } from './notebook.ts';
 import { BI_CONFIG } from '../config/index.ts';
 import { CONFIG_LIMITS } from '../config/limits.ts';
@@ -123,40 +124,7 @@ export function createFileSystemTools(options: {
       return { success: true, output: matches.join('\n') };
     }),
     createGlobTool(),
-    tool('grep', 'Search text files for a literal string; results are capped by configuration.', { path: 'string?', query: 'string' }, async (a, c) => {
-      const root = await resolvePath(c, optionalString(a, 'path') ?? '.');
-      const query = stringArg(a, 'query');
-      const maxMatches = c.projectConfig?.filesystem?.maxGrepMatches ?? maxGrepMatches;
-      const matches: string[] = [];
-      let limitReached = false;
-      const walk = async (dir: string): Promise<void> => {
-        for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-          if (limitReached) return;
-          const full = path.join(dir, entry.name);
-          if (entry.isDirectory() && !entry.isSymbolicLink()) await walk(full);
-          else if (entry.isFile()) {
-            try {
-              const text = await fs.readFile(full, 'utf8');
-              const lines = text.split('\n');
-              for (let index = 0; index < lines.length; index++) {
-                if (!lines[index].includes(query)) continue;
-                matches.push(`${path.relative(root, full)}:${index + 1}:${lines[index]}`);
-                if (matches.length >= maxMatches) {
-                  limitReached = true;
-                  break;
-                }
-              }
-            } catch { /* Ignore files that are not readable text. */ }
-          }
-        }
-      };
-      await walk(root);
-      const output = matches.join('\n');
-      return {
-        success: true,
-        output: limitReached ? `${output}\n... Search stopped at the configured limit of ${maxMatches} matches.` : output,
-      };
-    }),
+    createGrepTool(maxGrepMatches, resolvePath),
     tool('mkdir', 'Create a directory', { path: 'string' }, async (a, c) => {
       const dir = await resolvePath(c, stringArg(a, 'path'), true);
       await fs.mkdir(dir, { recursive: true });

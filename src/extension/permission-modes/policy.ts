@@ -2,6 +2,8 @@ import path from 'node:path';
 import { lstatSync, readdirSync } from 'node:fs';
 import { isProtectedWrite, isWithin, resolvePermissionPath } from './paths.ts';
 import { classifyShell } from './shell.ts';
+import { shellForTool } from '../../tools/shells.ts';
+import { validGrepArgs } from '../../tools/grep.ts';
 import { isMcpResourceTool, validMcpResourceArgs } from './mcp-resources.ts';
 import { validNotebookEdit } from '../../tools/notebook.ts';
 import { validLspArgs } from '../../tools/lsp.ts';
@@ -48,26 +50,27 @@ function matchesRule(tool: string, args: Record<string, unknown>, rule: string, 
     const matches = globExpression(rule.slice(split + 1));
     return [args.server, args.uri].some(value => typeof value === 'string' && matches.test(value));
   }
-  const values = ['bash', 'background', 'terminal'].includes(tool) ? [args.command, args.input] : [args.path, args.source, args.destination, ...(Array.isArray(args.edits) ? args.edits.map(edit => edit && typeof edit === 'object' ? (edit as Record<string, unknown>).path : undefined) : [])];
+  if (['bash', 'powershell', 'background', 'terminal'].includes(tool)) {
+    const pattern = globExpression(rule.slice(split + 1));
+    return [args.command, args.input].some(value => typeof value === 'string' && pattern.test(value));
+  }
+  const values = [args.path, args.source, args.destination, ...(Array.isArray(args.edits) ? args.edits.map(edit => edit && typeof edit === 'object' ? (edit as Record<string, unknown>).path : undefined) : [])];
   if (!values.some(value => typeof value === 'string')) values.push(JSON.stringify(args));
   const rulePath = rule.slice(split + 1);
   const patterns = [rulePath];
-  if (tool !== 'bash') {
-    try {
-      const wildcard = rulePath.search(/[*?]/);
-      const prefix = wildcard < 0 ? rulePath : rulePath.slice(0, wildcard);
-      const base = wildcard < 0 ? prefix : prefix.endsWith('/') ? prefix.slice(0, -1) || '/' : path.dirname(prefix);
-      const suffix = wildcard < 0 ? '' : rulePath.slice(base === '.' ? 0 : base.length);
-      const resolved = resolvePermissionPath(cwd, base) + suffix;
-      patterns.push(resolved, path.relative(resolvePermissionPath(cwd, '.'), resolved));
-    } catch { /* Invalid paths are rejected by the path checks below. */ }
-  }
+  try {
+    const wildcard = rulePath.search(/[*?]/);
+    const prefix = wildcard < 0 ? rulePath : rulePath.slice(0, wildcard);
+    const base = wildcard < 0 ? prefix : prefix.endsWith('/') ? prefix.slice(0, -1) || '/' : path.dirname(prefix);
+    const suffix = wildcard < 0 ? '' : rulePath.slice(base === '.' ? 0 : base.length);
+    const resolved = resolvePermissionPath(cwd, base) + suffix;
+    patterns.push(resolved, path.relative(resolvePermissionPath(cwd, '.'), resolved));
+  } catch { /* Invalid paths are rejected by the path checks below. */ }
   const expressions = patterns.map(globExpression);
   const matches = (value: string) => expressions.some(expression => expression.test(value));
   return values.some(value => {
     if (typeof value !== 'string') return false;
     if (matches(value)) return true;
-    if (tool === 'bash') return false;
     try {
       const root = resolvePermissionPath(cwd, '.');
       const lexical = path.resolve(cwd, value);
@@ -157,14 +160,18 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
     ? args.command === undefined && typeof args.processId === 'string' && !!args.processId
     : args.input === undefined && args.processId === undefined && typeof args.command === 'string'))
     return result('deny', 'Invalid terminal arguments');
-  const shellTool = ['bash', 'background', 'terminal'].includes(toolName);
+  const shellTool = ['bash', 'powershell', 'background', 'terminal'].includes(toolName);
+  const backend = shellTool ? shellForTool(toolName) : undefined;
+  const powershell = toolName === 'powershell' || backend === 'powershell';
   let shellUnknown = false;
-  if (shellTool && typeof args.command === 'string') {
+  if (powershell && typeof args.command === 'string') {
+    shellUnknown = true;
+  } else if (shellTool && typeof args.command === 'string') {
     const shell = classifyShell(args.command, cwd);
     if (shell.kind === 'deny') return result('deny', shell.reason);
     if (shell.kind === 'unknown') shellUnknown = true;
     else for (const operand of shell.paths) { const failure = check(operand, false, false); if (failure) return failure; }
-  } else if (toolName === 'bash' || toolName === 'background') return result('deny', 'Missing command');
+  } else if (shellTool && toolName !== 'terminal') return result('deny', 'Missing command');
   if (toolName === 'write' && typeof args.content !== 'string') return result('deny', 'Invalid write content');
   if (toolName === 'plan_note' && typeof args.content !== 'string') return result('deny', 'Invalid plan note content');
   if (toolName === 'apply_patch' && (args.edits as unknown[]).some(edit => {
@@ -177,7 +184,7 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
       !(typeof ((item as Record<string, unknown>).old_str ?? (item as Record<string, unknown>).oldText) === 'string' &&
         typeof ((item as Record<string, unknown>).new_str ?? (item as Record<string, unknown>).newText) === 'string'))) return result('deny', 'Invalid edit arguments');
   }
-  if (toolName === 'grep' && typeof (args.query ?? args.pattern) !== 'string') return result('deny', 'Invalid search query');
+  if (toolName === 'grep' && !validGrepArgs(args)) return result('deny', 'Supply exactly one literal query or regex pattern and valid filters');
   if (toolName === 'glob' && (typeof args.pattern !== 'string' || !args.pattern || args.pattern.length > 256)) return result('deny', 'Invalid glob pattern');
   if (toolName === 'find' && typeof (args.name ?? args.pattern) !== 'string') return result('deny', 'Invalid find pattern');
   if (toolName === 'read' && ['offset', 'limit'].some(key => args[key] !== undefined && (typeof args[key] !== 'number' || !Number.isInteger(args[key]) || (args[key] as number) < 1))) return result('deny', 'Invalid read range');
@@ -193,7 +200,9 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
   const listBranches = toolName === 'git_branch' && args.name === undefined;
   if (mode === 'plan' && !listBranches && ![...readTools, 'git_status', 'git_diff', 'git_log', 'goal_report', 'todo', 'plan', 'ask_user', 'plan_note'].includes(toolName))
     return result('deny', 'Plan mode blocks mutation, execution and delegation');
-  const matches = (items?: string[]) => items?.some(rule => matchesRule(toolName, readPath === undefined ? args : { ...args, path: readPath }, rule, cwd)) ?? false;
+  const matches = (items?: string[]) => items?.some(rule =>
+    matchesRule(toolName, readPath === undefined ? args : { ...args, path: readPath }, rule, cwd) ||
+    (!!backend && backend !== toolName && typeof args.command === 'string' && matchesRule(backend, args, rule, cwd))) ?? false;
   if (matches(rules.deny)) return result('deny', 'Denied by permission rule', 'rule');
   if (toolName === 'web_search') return mode === 'dontAsk'
     ? result('deny', 'No prompts mode blocks web search')

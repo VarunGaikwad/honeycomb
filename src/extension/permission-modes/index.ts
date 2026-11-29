@@ -10,6 +10,7 @@ import { MODE_ENTRY, restorePermissionMode } from './state.ts';
 import { discardPlanNote, MAX_PLAN_BYTES, planNotePath, readPlanNote, writePlanNote } from './plan-note.ts';
 import { previewToolCall } from './preview.ts';
 import { classifyShell } from './shell.ts';
+import { availableShellTool, executionShells, shellForTool } from '../../tools/shells.ts';
 import { resolvePermissionPath } from './paths.ts';
 import { readGoalState } from '../../commands/goal/state.ts';
 import { selectedLspServer } from '../lsp-menu.ts';
@@ -32,12 +33,13 @@ function approvalKey(cwd: string, tool: string, args: Record<string, unknown>): 
     for (const edit of args.edits) if (edit && typeof edit === 'object') paths.push(edit.path);
   }
   if (['ls', 'grep', 'find', 'glob'].includes(tool) && args.path === undefined) paths.push('.');
-  if (['bash', 'background', 'terminal'].includes(tool) && typeof args.command === 'string') {
+  const backend = shellForTool(tool);
+  if (backend === 'bash' && typeof args.command === 'string') {
     const shell = classifyShell(args.command, cwd);
     if (shell.kind === 'read') paths.push(...shell.paths);
   }
   const resolved = paths.filter((target): target is string => typeof target === 'string').map(target => resolvePermissionPath(cwd, target));
-  return JSON.stringify(canonical([cwd, tool, args, resolved]));
+  return JSON.stringify(canonical([cwd, tool, backend && executionShells()[backend]?.shell, args, resolved]));
 }
 
 export type PermissionReviewer = (summary: { tool: 'bash'; operation: 'pwd' }) => Promise<'allow' | 'deny' | 'ask'>;
@@ -66,7 +68,7 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
   const change = (next: PermissionMode, persist = true) => {
     if (!allowed(next)) return false;
     if (mode !== 'plan' && next === 'plan' && pi.getActiveTools && pi.setActiveTools) {
-      priorTools = pi.getActiveTools().filter(name => name !== 'plan_note');
+      priorTools = pi.getActiveTools().filter(name => name !== 'plan_note' && availableShellTool(name));
       pi.setActiveTools([...priorTools.filter(name => planTools.has(name)), 'plan_note']);
     } else if (mode === 'plan' && next !== 'plan' && priorTools && pi.setActiveTools) {
       pi.setActiveTools(priorTools); priorTools = undefined;
@@ -182,11 +184,12 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
   });
   pi.on('tool_call', async (event, ctx) => {
     const { toolName, input, toolCallId } = event;
+    if (!availableShellTool(toolName)) return block(toolName, 'Shell unavailable on this host');
     const isCommit = toolName === 'git_commit';
     const combinedGit = isCommit || toolName === 'git_add' || toolName === 'git_checkout' || (toolName === 'git_branch' && typeof (input as Record<string, unknown>).name === 'string');
     const webFetch = toolName === 'web_fetch';
     const webSearch = toolName === 'web_search';
-    const combined = (combinedGit || webSearch || ['bash', 'background', 'terminal', 'run_code', 'delete', 'notebook_edit', 'lsp', 'web_fetch'].includes(toolName)) && typeof ctx.sessionManager?.getSessionId === 'function';
+    const combined = (combinedGit || webSearch || ['bash', 'powershell', 'background', 'terminal', 'run_code', 'delete', 'notebook_edit', 'lsp', 'web_fetch'].includes(toolName)) && typeof ctx.sessionManager?.getSessionId === 'function';
     if (combined) commitApprovals.delete(toolCallId);
     const started = epoch;
     const args = input as Record<string, unknown>;

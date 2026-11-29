@@ -1,6 +1,9 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { availableShellTool, executionShells, shellCommand, shellForTool, type LaunchCommand, type ShellName, type Shells } from './shells.ts';
 import { BI_CONFIG } from '../config/index.ts';
 import { CONFIG_LIMITS, OUTPUT_TRUNCATION_MARKER } from '../config/limits.ts';
 import type {
@@ -16,19 +19,21 @@ import type {
 export class ProcessManager {
   private readonly sessions = new Map<string, Map<string, ManagedProcess>>();
 
-  constructor(private readonly maxOutputChars = BI_CONFIG.output.maxChars) {
+  constructor(private readonly maxOutputChars = BI_CONFIG.output.maxChars, readonly shells: Shells = executionShells()) {
     validateOutputLimit(maxOutputChars);
   }
 
-  start(command: string, context: ToolContext): { id: string; process: ManagedProcess } {
+  start(command: string | LaunchCommand, context: ToolContext): { id: string; process: ManagedProcess } {
     context.signal?.throwIfAborted();
     if (!context.sessionId?.trim()) throw new Error('Managed execution requires a session ID');
     const maxOutputChars = context.projectConfig?.output?.maxChars ?? this.maxOutputChars;
     validateOutputLimit(maxOutputChars);
-    const child = spawn('/bin/sh', ['-c', command], {
+    const launch = typeof command === 'string' ? shellCommand(command, shellForTool('terminal', this.shells), this.shells) : command;
+    const child = spawn(launch.executable, launch.args, {
       cwd: context.workingDirectory,
       env: process.env,
       detached: process.platform !== 'win32',
+      windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const managed: ManagedProcess = { child, output: '' };
@@ -38,9 +43,10 @@ export class ProcessManager {
     child.stderr?.on('data', (chunk: Buffer) => appendOutput(managed, stderrDecoder.write(chunk), maxOutputChars));
     child.stdout?.on('end', () => appendOutput(managed, stdoutDecoder.end(), maxOutputChars));
     child.stderr?.on('end', () => appendOutput(managed, stderrDecoder.end(), maxOutputChars));
-    child.on('exit', (code, signal) => { managed.exited = { code, signal }; });
+    child.on('close', (code, signal) => { managed.exited = { code, signal }; });
     child.on('error', () => { if (!child.pid) managed.exited = { code: null, signal: null }; });
     child.stdin?.on('error', () => { /* The process may close stdin during a write. */ });
+    if (launch.stdinScript) child.stdin.write(launch.stdinScript);
     const id = randomUUID();
     const processes = this.sessions.get(context.sessionId) ?? new Map<string, ManagedProcess>();
     processes.set(id, managed);
@@ -71,9 +77,15 @@ export class ProcessManager {
 
 function terminate(managed: ManagedProcess, signal: NodeJS.Signals): boolean {
   const { child } = managed;
-  if (managed.exited || !child.pid) return true;
+  if (managed.exited || !child.pid || child.exitCode !== null || child.signalCode !== null) return true;
   try {
-    if (process.platform === 'win32') return child.kill(signal);
+    if (process.platform === 'win32') {
+      const taskkill = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+      const result = spawnSync(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000, stdio: 'ignore' });
+      if (result.status === 0) return true;
+      child.kill(signal);
+      return false;
+    }
     process.kill(-child.pid, signal);
     return true;
   } catch (error) {
@@ -108,22 +120,24 @@ export function createExecutionTools(
 ): { tools: Tool<any>[]; processManager: ProcessManager } {
   const processManager = manager ?? new ProcessManager(options.maxOutputChars);
   const timeoutMs = options.timeoutMs ?? 30_000;
-  const authorize = async (command: string, context: ToolContext) =>
+  const { shells } = processManager;
+  const preferred = shellForTool('terminal', shells);
+  const authorize = async (command: string, context: ToolContext, shell: ShellName | 'node' | undefined) =>
     options.allowCommand
-      ? await options.allowCommand(command, context)
-      : !!context.confirmCommand && await context.confirmCommand(command);
+      ? await options.allowCommand(command, context, shell)
+      : !!context.confirmCommand && await context.confirmCommand(command, shell);
   const tools: Tool<any>[] = [
-    execTool('bash', 'Run a shell command in the working directory', { command: 'string' }, async (a, c) => {
+    ...(['bash', 'powershell'] as const).filter(name => shells[name]).map(name =>
+      execTool(name, `Run a ${name === 'bash' ? 'POSIX shell' : 'PowerShell'} command in the working directory`, { command: 'string' }, async (a, c) => {
+        const command = str(a, 'command');
+        if (!await authorize(command, c, name)) return { success: false, error: 'Command denied by execution policy' };
+        return waitForProcess(processManager.start(shellCommand(command, name, shells), c).process, timeoutMs, c.signal);
+      })),
+    execTool('background', `Start a ${preferred} command in the background`, { command: 'string' }, async (a, c) => {
       const command = str(a, 'command');
-      if (!await authorize(command, c)) return { success: false, error: 'Command denied by execution policy' };
-      const { process } = processManager.start(command, c);
-      const result = await waitForProcess(process, timeoutMs, c.signal);
-      return result;
-    }),
-    execTool('background', 'Start a shell command in the background', { command: 'string' }, async (a, c) => {
-      const command = str(a, 'command');
-      if (!await authorize(command, c)) return { success: false, error: 'Command denied by execution policy' };
-      const { id } = processManager.start(command, c);
+      if (!await authorize(command, c, preferred)) return { success: false, error: 'Command denied by execution policy' };
+      const { id, process } = processManager.start(command, c);
+      await once(process.child, 'spawn');
       return { success: true, output: id, metadata: { processId: id } };
     }),
     execTool('process', 'Inspect a managed process and its captured output', { processId: 'string' }, async (a, c) => {
@@ -143,13 +157,13 @@ export function createExecutionTools(
       if (!terminate(p, a.force === true ? 'SIGKILL' : 'SIGTERM')) return { success: false, error: 'Could not terminate the managed process' };
       return { success: true, output: `Termination requested for ${id}` };
     }),
-    execTool('terminal', 'Start an interactive shell process or send input to one', { command: 'string?', processId: 'string?', input: 'string?' }, async (a, c) => {
+    execTool('terminal', `Start a ${preferred} command or send input to a managed process`, { command: 'string?', processId: 'string?', input: 'string?' }, async (a, c) => {
       if (typeof a.input === 'string') {
         if (a.command !== undefined) return { success: false, error: 'Terminal command and input are mutually exclusive' };
         const id = str(a, 'processId');
         const p = processManager.get(id, c.sessionId);
         if (!p?.child.stdin?.writable) return { success: false, error: 'Terminal process not found or stdin is closed' };
-        if (!c.confirmCommand || !await c.confirmCommand(`Send terminal input to ${a.processId}:\n${a.input}`)) return { success: false, error: 'Terminal input was not approved' };
+        if (!c.confirmCommand || !await c.confirmCommand(`Send terminal input to ${a.processId}:\n${a.input}`, preferred)) return { success: false, error: 'Terminal input was not approved' };
         if (c.signal?.aborted || processManager.get(id, c.sessionId) !== p || !p.child.stdin.writable) return { success: false, error: 'Terminal input cancelled or stdin closed' };
         p.child.stdin.write(a.input);
         return { success: true, output: p.output, metadata: {
@@ -159,17 +173,18 @@ export function createExecutionTools(
       }
       if (a.processId !== undefined || typeof a.command !== 'string') return { success: false, error: 'command is required to start a terminal' };
       const command = str(a, 'command');
-      if (!await authorize(command, c)) return { success: false, error: 'Command denied by execution policy' };
-      const { id } = processManager.start(command, c);
+      if (!await authorize(command, c, preferred)) return { success: false, error: 'Command denied by execution policy' };
+      const { id, process } = processManager.start(command, c);
+      await once(process.child, 'spawn');
       return { success: true, output: id, metadata: { processId: id } };
     }),
     execTool('run_code', 'Execute JavaScript code with Node.js', { code: 'string' }, async (a, c) => {
-      const command = `node --input-type=module -e ${shellQuote(str(a, 'code'))}`;
-      if (!await authorize(command, c)) return { success: false, error: 'Code execution denied by execution policy' };
-      return waitForProcess(processManager.start(command, c).process, timeoutMs, c.signal);
+      const code = str(a, 'code');
+      if (!await authorize(nodeCommandPreview(code), c, 'node')) return { success: false, error: 'Code execution denied by execution policy' };
+      return waitForProcess(processManager.start({ executable: process.execPath, args: ['--input-type=module', '-e', code] }, c).process, timeoutMs, c.signal);
     }),
   ];
-  return { tools, processManager };
+  return { tools: tools.filter(tool => availableShellTool(tool.name, shells)), processManager };
 }
 
 function execTool(
@@ -207,7 +222,7 @@ async function waitForProcess(
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
-      process.child.removeListener('exit', exited);
+      process.child.removeListener('close', exited);
       process.child.removeListener('error', failed);
       resolve(result);
     };
@@ -221,7 +236,7 @@ async function waitForProcess(
     };
     const exited = () => finish(processResult(process));
     const failed = () => finish({ success: false, error: 'Could not start the managed process' });
-    process.child.once('exit', exited);
+    process.child.once('close', exited);
     process.child.once('error', failed);
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
@@ -245,6 +260,6 @@ function str(args: Record<string, unknown>, key: string): string {
   return args[key] as string;
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
+export function nodeCommandPreview(code: string): string {
+  return `node --input-type=module -e '${code.replaceAll("'", "'\\''")}'`;
 }

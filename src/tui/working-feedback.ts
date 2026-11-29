@@ -16,7 +16,7 @@ function toolLabel(name: string): string {
   if (name === 'read') return 'Reading files';
   if (['ls', 'grep', 'find'].includes(name)) return 'Searching project';
   if (['edit', 'write', 'apply_patch'].includes(name)) return 'Updating files';
-  if (['bash', 'background', 'terminal', 'run_code'].includes(name)) return 'Running command';
+  if (['bash', 'powershell', 'background', 'terminal', 'run_code'].includes(name)) return 'Running command';
   if (name.startsWith('git_')) return 'Working with Git';
   return 'Using a tool';
 }
