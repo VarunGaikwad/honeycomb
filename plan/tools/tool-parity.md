@@ -1,5 +1,17 @@
 # Bi tool parity: inventory and implementation plan
 
+## Current additions
+
+Current Honeycomb supports regex/filtered `grep` with bounded result modes,
+branch-local task details and a read-only jobs tab, Windows PowerShell,
+approved PNG/JPEG reads, LSP document symbols and implementations, and tool-free
+`/review-diff` roles with optional validated JSON. See the [README](../../README.md)
+for current behavior. The rollout notes below describe prior milestones.
+
+PDF and richer notebook operations, workspace symbols/call hierarchy, PR commands,
+agent teams, and restoring an arbitrary turn remain separate work. The rewind
+timeline is a local path preview, not a new restore mechanism.
+
 ## Rollout status
 
 - **P0 — Discovery: complete.** The capability inventory and `/tool-search` are in place. The catalog shows active/inactive tools without running or enabling them. An opt-in history of actual tool calls is **optional and not started**.

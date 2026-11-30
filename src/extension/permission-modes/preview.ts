@@ -3,6 +3,7 @@ import { literal } from '../../tui/text.ts';
 import { parseWebUrl } from '../../tools/web-fetch.ts';
 import { isMcpResourceTool } from './mcp-resources.ts';
 import { shellForTool } from '../../tools/shells.ts';
+import { imageMime } from '../../tools/image-read.ts';
 
 const MAX_FILE_PREVIEW = 12_000;
 const actions = new Map([
@@ -68,6 +69,10 @@ export function previewToolCall(toolName: string, input: Record<string, unknown>
     title: 'Fetch a public web page?',
     preview: [{ text: `GET ${literal(parseWebUrl(input.url)?.href ?? '')}` },
       { text: 'The site receives this URL (including its query) and your network address. Returned text goes to the model.' }],
+  };
+  if (toolName === 'read' && imageMime(input.path)) return {
+    title: 'Attach this image to the model?',
+    preview: [...preview, { text: 'Image bytes may be sent to the selected provider and recorded in the session. Review the file for sensitive content first.' }],
   };
   if (toolName === 'lsp') return {
     title: 'Run a local language server query?',

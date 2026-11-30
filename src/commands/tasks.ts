@@ -1,27 +1,69 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import type { Todo } from '../types/index.ts';
-import { fit, literal } from '../tui/text.ts';
+import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
+import type { PermissionController } from '../extension/permission-modes/index.ts';
+import { decidePermission } from '../extension/permission-modes/policy.ts';
+import { loadPermissionRules } from '../extension/permission-modes/rules.ts';
+import type { ProcessManager } from '../tools/execution.ts';
+import { readTodos, todoMark, unmetDependencies } from '../tools/todo.ts';
+import { jobLabel, showTasksPanel, type JobsView } from '../tui/tasks-panel.ts';
+import { literal } from '../tui/text.ts';
 import { readGoalState, goalStatusText } from './goal/state.ts';
 
-export const TODO_ENTRY = 'bi.todos';
-export function readTodos(entries: readonly unknown[]): Todo[] {
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const entry = entries[i] as { type?: string; customType?: string; data?: unknown } | undefined;
-    if (entry?.type !== 'custom' || entry.customType !== TODO_ENTRY) continue;
-    const data = entry.data;
-    if (Array.isArray(data) && data.length <= 100 && data.every(t => t && typeof t.id === 'string' && t.id.length <= 64 && typeof t.text === 'string' && t.text.length <= 1000 && typeof t.done === 'boolean')) {
-      return data.map(({ id, text, done }) => ({ id, text, done }));
-    }
-  }
-  return [];
+export { readTodos, TODO_ENTRY } from '../tools/todo.ts';
+
+interface JobsOptions {
+  processManager: Pick<ProcessManager, 'listJobs' | 'get'>;
+  permissions: Pick<PermissionController, 'mode'>;
 }
 
-export function registerTasksCommand(pi: ExtensionAPI): void {
+function jobsForSession(ctx: ExtensionCommandContext, { processManager, permissions }: JobsOptions, sameLifetime: () => boolean): JobsView {
+  const session = ctx.sessionManager.getSessionId();
+  const leaf = ctx.sessionManager.getLeafId();
+  const mode = permissions.mode;
+  const current = () => sameLifetime() && !ctx.signal?.aborted && ctx.isIdle() && !ctx.hasPendingMessages() &&
+    ctx.sessionManager.getSessionId() === session && ctx.sessionManager.getLeafId() === leaf && permissions.mode === mode;
+  const canRead = (processId: string, rules: ReturnType<typeof loadPermissionRules>['rules']) =>
+    decidePermission(mode, 'process', { processId }, ctx.cwd, rules).action === 'allow';
+  return {
+    current,
+    list() {
+      if (!current() || mode === 'plan') return;
+      const config = loadPermissionRules(ctx.cwd, () => {});
+      if (!config.invalid) return processManager.listJobs(session).filter(job => canRead(job.id, config.rules));
+    },
+    output(id) {
+      if (!current()) return;
+      const config = loadPermissionRules(ctx.cwd, () => {});
+      if (!config.invalid && canRead(id, config.rules)) {
+        const job = processManager.get(id, session);
+        if (job?.background) return job.output;
+      }
+    },
+  };
+}
+
+export function registerTasksCommand(pi: ExtensionAPI, options?: JobsOptions): void {
+  let generation = 0;
+  if (options) {
+    const retire = () => { generation++; };
+    pi.on?.('session_start', retire);
+    pi.on?.('session_tree', retire);
+    pi.on?.('session_shutdown', retire);
+  }
   pi.registerCommand('tasks', {
-    description: 'Show the current goal and todos without changing them',
-    async handler(_args, ctx) {
-      if (!ctx.hasUI) return;
+    description: 'Show the current goal, todos and managed jobs without changing them',
+    async handler(args, ctx) {
+      if (!ctx.hasUI || (ctx.mode !== 'tui' && ctx.mode !== 'rpc')) return;
       if (!ctx.isIdle() || ctx.hasPendingMessages()) return ctx.ui.notify('Wait for the current run before opening /tasks.', 'warning');
+      const input = args.trim();
+      if (input && input !== 'jobs') return ctx.ui.notify('Usage: /tasks [jobs]', 'warning');
+      const started = generation;
+      const jobs = options && (ctx.mode === 'tui' || input === 'jobs') ? jobsForSession(ctx, options, () => generation === started) : undefined;
+      if (input === 'jobs' && !jobs) return ctx.ui.notify('Managed jobs are unavailable.', 'warning');
+      if (input === 'jobs' && ctx.mode === 'rpc') {
+        const rows = jobs?.list()?.map(job => literal(jobLabel(job)));
+        return ctx.ui.notify(rows === undefined ? 'Jobs unavailable in the current mode or rules.' :
+          rows.join('\n').slice(0, 8000) || 'No jobs with permitted status in this session.', 'info');
+      }
       const branch = ctx.sessionManager.getBranch();
       const goal = readGoalState(branch);
       const todos = readTodos(branch);
@@ -31,29 +73,15 @@ export function registerTasksCommand(pi: ExtensionAPI): void {
       const rows = [
         ...(goal ? [literal(goalStatusText(goal), true), `Remaining in current budget: ${Math.max(0, goal.maxIterations - goal.iteration)}`, `Latest verification (agent-reported): ${evidence}`] : ['No saved goal.']),
         '', `Todos: ${todos.filter(todo => todo.done).length}/${todos.length} complete`,
-        ...(todos.length ? todos.map(todo => `${todo.done ? '[x]' : '[ ]'} ${literal(todo.text)}`) : ['No todos on this branch.']),
+        ...(todos.length ? todos.flatMap(todo => {
+          const blocked = unmetDependencies(todo, todos);
+          return [`${todoMark(todo)} ${literal(todo.text)}${blocked.length ? ' (blocked)' : ''}`,
+            ...(todo.description ? [`    ${literal(todo.description)}`] : []),
+            ...blocked.map(dep => `    Waiting for: ${literal(dep.text)}`)];
+        }) : ['No todos on this branch.']),
       ].flatMap(row => row.split('\n'));
       if (ctx.mode !== 'tui') return ctx.ui.notify(rows.join('\n').slice(0, 8000), 'info');
-      await ctx.ui.custom<void>((tui, theme, keys, done) => {
-        let offset = 0, page = 1;
-        return {
-          render(width) {
-            page = Math.max(1, tui.terminal.rows - 5);
-            offset = Math.max(0, Math.min(offset, rows.length - page));
-            return [theme.fg('accent', 'Session tasks'), ...rows.slice(offset, offset + page), '↑/↓/PgUp/PgDn: scroll · Esc: close'].map(line => fit(line, width));
-          },
-          handleInput(data) {
-            if (keys.matches(data, 'tui.select.cancel')) return done(undefined);
-            if (keys.matches(data, 'tui.select.up')) offset--;
-            else if (keys.matches(data, 'tui.select.down')) offset++;
-            else if (keys.matches(data, 'tui.select.pageUp')) offset -= page;
-            else if (keys.matches(data, 'tui.select.pageDown')) offset += page;
-            else return;
-            tui.requestRender();
-          },
-          invalidate() {},
-        };
-      });
+      await showTasksPanel(ctx, rows, jobs, input === 'jobs');
     },
   });
 }

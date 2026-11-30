@@ -43,6 +43,35 @@ test('grep supports regex and filtered searches alongside literal queries', asyn
   assert.equal((await call({ pattern: '.' }, AbortSignal.abort())).errorCode, 'OPERATION_CANCELLED');
 });
 
+test('grep modes return filenames, matching line counts, and bounded context for literal and regex searches', async t => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'honeycomb grep modes '));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(path.join(cwd, 'one.txt'), 'start\nneedle needle\nmiddle\nneedle\nfinish\nlast');
+  await writeFile(path.join(cwd, 'two.txt'), 'start\nneedle\nfinish');
+  await writeFile(path.join(cwd, 'zero.txt'), 'nothing');
+  const { dispatcher } = createToolSystem();
+  const call = (args: Record<string, unknown>) => dispatcher.dispatch({ name: 'grep', arguments: args }, { workingDirectory: cwd, sessionId: 's' });
+  for (const search of [{ query: 'needle' }, { pattern: 'n[e]+dle' }]) {
+    assert.deepEqual((await call({ ...search, output_mode: 'files_with_matches' })).output?.split('\n').sort(), ['one.txt', 'two.txt']);
+    assert.deepEqual((await call({ ...search, output_mode: 'count' })).output?.split('\n').sort(), ['one.txt:2', 'two.txt:1']);
+    assert.equal((await call({ ...search, path: 'one.txt', context: 1 })).output,
+      'one.txt-1-start\none.txt:2:needle needle\none.txt-3-middle\none.txt:4:needle\none.txt-5-finish');
+  }
+  for (const bad of [{ output_mode: 'unknown' }, { context: 11 }, { context: -1 }, { context: 0.5 }, { context: 1, output_mode: 'count' }]) {
+    const args = { query: 'needle', ...bad };
+    assert.equal((await call(args)).errorCode, 'INVALID_ARGUMENTS');
+    assert.equal(decidePermission('default', 'grep', args, cwd).action, 'deny');
+  }
+  await mkdir(path.join(cwd, '.pi'));
+  await writeFile(path.join(cwd, '.pi', 'config.json'), '{"filesystem":{"maxGrepMatches":1}}');
+  for (const search of [{ query: 'needle' }, { pattern: 'needle' }]) {
+    assert.equal((await call({ ...search, path: 'one.txt', context: 1 })).output,
+      'one.txt-1-start\none.txt:2:needle needle\none.txt-3-middle\n... Search stopped at the configured limit of 1 matches.');
+    assert.equal((await call({ ...search, path: 'one.txt', output_mode: 'count' })).output,
+      'one.txt:2\n... Search stopped at the configured limit of 1 files.');
+  }
+});
+
 test('a missing rg leaves plain literal grep available', async t => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'grep-offline-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));

@@ -23,6 +23,8 @@ test('only the owning session can inspect, send input or kill a managed process'
   const { output: processId } = await call('terminal', { command });
   assert.ok(processId);
   const child = processManager.get(processId, owner.sessionId)!.child;
+  assert.deepEqual(processManager.listJobs(owner.sessionId), [{ id: processId, exited: undefined }]);
+  assert.deepEqual(processManager.listJobs('other'), []);
   const exited = once(child, 'exit');
   const other = { ...owner, sessionId: 'other', confirmCommand: async () => { assert.fail('must not ask for a foreign handle'); } };
   assert.deepEqual(processManager.list(other.sessionId), []);
@@ -81,6 +83,22 @@ test('clearing the manager retires live handles and terminates their children', 
   assertTerminated(await closed, 'SIGKILL');
 });
 
+test('job completion observers receive only status for a managed background process', async t => {
+  const { processManager } = createToolSystem();
+  t.after(() => processManager.clear());
+  const events: unknown[] = [];
+  const unsubscribe = processManager.onJobFinished((session, job) => events.push({ session, job }));
+  t.after(unsubscribe);
+  const fixture = { executable: process.execPath, args: ['-e', "process.stdout.write('captured output'); process.exitCode = 7;"] };
+  const { id, process: job } = processManager.start(fixture, owner, 'background');
+  await once(job.child, 'close');
+  assert.deepEqual(events, [{ session: 'owner', job: { id, exited: { code: 7, signal: null } } }]);
+  assert.equal(job.output, 'captured output');
+  unsubscribe();
+  await once(processManager.start(fixture, owner, 'background').process.child, 'close');
+  assert.equal(events.length, 1);
+});
+
 test('foreground cancellation terminates the managed child and does not return its output', { timeout: 5000 }, async (t) => {
   const { dispatcher, processManager } = createToolSystem();
   t.after(() => processManager.clear());
@@ -89,6 +107,7 @@ test('foreground cancellation terminates the managed child and does not return i
   for (let retries = 0; retries < 100 && !processManager.list(owner.sessionId).length; retries++) {
     await new Promise(resolve => setTimeout(resolve, 5));
   }
+  assert.deepEqual(processManager.listJobs(owner.sessionId), []);
   const [entry] = processManager.list(owner.sessionId);
   const exited = once(processManager.get(entry!.id, owner.sessionId)!.child, 'exit');
   stop.abort();

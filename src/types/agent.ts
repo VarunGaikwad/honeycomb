@@ -1,14 +1,20 @@
 import type { Args } from './common.ts';
 import type { ToolContext, ToolResult } from './tools.ts';
 
+export type TodoStatus = 'pending' | 'in_progress' | 'completed';
+
 export interface Todo {
   id: string;
   text: string;
   done: boolean;
+  status?: TodoStatus;
+  description?: string;
+  blockedBy?: string[];
 }
 
 export interface UndoEntry {
   id: string;
+  turn?: number;
   file: string;
   before: Buffer | null;
   afterHash: string;

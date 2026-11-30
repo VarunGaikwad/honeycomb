@@ -29,10 +29,15 @@ function handle(m) {
   if(m.id==='edit' && m.error?.code!==-32601) process.exit(13);
   if(m.method==='textDocument/hover') send({id:m.id,result:{contents:{value:'test hover'}}});
   if(m.method==='textDocument/diagnostic') send({id:m.id,result:{items:[{range:span,message:'test diagnostic',severity:2}]}});
-  if(['textDocument/definition','textDocument/references'].includes(m.method)) send({id:m.id,result:[
+  if(['textDocument/definition','textDocument/references','textDocument/implementation'].includes(m.method)) send({id:m.id,result:[
     ...['../outside.ts','.env.ts','symlink.ts','restricted.ts'].map(p=>({uri:pathToFileURL(resolve(p)).href,range:span})),
     {targetUri:uri,targetSelectionRange:span}, {uri:'https://example.invalid/file',range:span}
   ]});
+  if(m.method==='textDocument/documentSymbol') {
+    if('position' in m.params) process.exit(15);
+    send({id:m.id,result:[{name:'Parent',selectionRange:span,kind:5,children:[{name:'method',selectionRange:span,kind:6}]},
+      {name:'Unrelated',location:{uri:uri+'-other',range:span}}, {name:'legacy',location:{uri,range:span},kind:12}]});
+  }
 }
 process.stdin.on('data', chunk => {
   buffer = Buffer.concat([buffer, chunk]);
@@ -60,16 +65,17 @@ async function fixture(t: TestContext, script = fake) {
   return { cwd, server, source: path.join(cwd, 'source.ts') };
 }
 
-test('stdio LSP supports four read-only actions and filters outside, protected and restricted locations', async t => {
+test('stdio LSP supports six read-only actions and filters outside, protected and restricted locations', async t => {
   const { cwd, server, source } = await fixture(t);
   const { dispatcher } = createToolSystem();
   const ctx = { workingDirectory: cwd, sessionId: 'lsp', authorizeLsp: async () => server, canReadLspLocation: (file: string) => file === source };
-  for (const action of ['definition', 'references', 'hover', 'diagnostics']) {
-    const args = action === 'diagnostics' ? { path: 'source.ts', language_id: 'typescript', action } : { ...request, action };
+  for (const action of ['definition', 'references', 'hover', 'diagnostics', 'implementation', 'document_symbols']) {
+    const args = ['diagnostics', 'document_symbols'].includes(action) ? { path: 'source.ts', language_id: 'typescript', action } : { ...request, action };
     const result = await dispatcher.dispatch({ name: 'lsp', arguments: args }, ctx);
     assert.equal(result.success, true, result.error);
     if (action === 'hover') assert.equal(JSON.parse(result.output!), 'test hover');
     else if (action === 'diagnostics') assert.equal(JSON.parse(result.output!)[0].message, 'test diagnostic');
+    else if (action === 'document_symbols') assert.deepEqual(JSON.parse(result.output!).map(({ name, depth }: any) => [name, depth]), [['Parent', 0], ['method', 1], ['legacy', 0]]);
     else assert.deepEqual(JSON.parse(result.output!).map((row: { path: string }) => row.path), ['source.ts']);
   }
   assert.equal(await readFile(source, 'utf8'), '😀abc\n');

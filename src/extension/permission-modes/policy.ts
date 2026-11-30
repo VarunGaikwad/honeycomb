@@ -9,6 +9,8 @@ import { validNotebookEdit } from '../../tools/notebook.ts';
 import { validLspArgs } from '../../tools/lsp.ts';
 import { parseWebUrl, validWebFetchArgs } from '../../tools/web-fetch.ts';
 import { validWebSearchArgs } from '../../tools/web-search.ts';
+import { validTodoArgs } from '../../tools/todo.ts';
+import { imageMime } from '../../tools/image-read.ts';
 
 export type Decision = { action: 'allow' | 'ask' | 'deny'; reason: string; source?: 'rule' | 'default' | 'boundary' };
 export interface PermissionRules { allow?: string[]; ask?: string[]; deny?: string[] }
@@ -149,6 +151,8 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
   };
   for (const target of writePaths) { const failure = check(target, true, true); if (failure) return failure; }
   for (const target of readPaths) { const failure = check(target, false, true); if (failure) return failure; }
+  const image = toolName === 'read' && !!imageMime(args.path);
+  if (image && (sensitive || args.offset !== undefined || args.limit !== undefined)) return result('deny', 'Images require a non-protected path without a line range');
   if (sensitive && ['glob', 'lsp'].includes(toolName)) return result('deny', `${toolName === 'glob' ? 'Glob' : 'LSP'} requires a non-protected workspace path`);
   if (['delete', 'move', 'copy'].includes(toolName)) {
     const target = toolName === 'delete' ? args.path : args.source;
@@ -193,7 +197,7 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
   if (toolName === 'git_diff' && args.staged !== undefined && typeof args.staged !== 'boolean') return result('deny', 'Invalid diff arguments');
   if (toolName === 'git_log' && args.limit !== undefined && (typeof args.limit !== 'number' || !Number.isInteger(args.limit) || args.limit < 1 || args.limit > 100)) return result('deny', 'Invalid log limit');
   if (toolName === 'process' && typeof args.processId !== 'string') return result('deny', 'Invalid process ID');
-  if (toolName === 'todo' && !['list', 'add', 'complete', 'remove'].includes(String(args.action))) return result('deny', 'Invalid todo action');
+  if (toolName === 'todo' && !validTodoArgs(args)) return result('deny', 'Invalid todo action or fields');
   if (toolName === 'plan' && (!Array.isArray(args.steps) || args.steps.some(step => typeof step !== 'string'))) return result('deny', 'Invalid plan steps');
   if (toolName === 'goal_report' && (!['continue', 'completed', 'blocked'].includes(String(args.status)) || typeof args.summary !== 'string' || !args.summary.trim())) return result('deny', 'Invalid goal report');
   if (toolName === 'ask_user' && (!Array.isArray(args.questions) || !args.questions.length)) return result('deny', 'Invalid questions');
@@ -204,6 +208,7 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
     matchesRule(toolName, readPath === undefined ? args : { ...args, path: readPath }, rule, cwd) ||
     (!!backend && backend !== toolName && typeof args.command === 'string' && matchesRule(backend, args, rule, cwd))) ?? false;
   if (matches(rules.deny)) return result('deny', 'Denied by permission rule', 'rule');
+  if (image) return mode === 'dontAsk' ? result('deny', 'No prompts mode blocks image attachments') : result('ask', 'Attaching an image requires one-time approval');
   if (toolName === 'web_search') return mode === 'dontAsk'
     ? result('deny', 'No prompts mode blocks web search')
     : result('ask', 'Tavily web search requires one-time approval');

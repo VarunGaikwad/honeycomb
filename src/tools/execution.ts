@@ -9,6 +9,7 @@ import { CONFIG_LIMITS, OUTPUT_TRUNCATION_MARKER } from '../config/limits.ts';
 import type {
   DispatchResult,
   ExecutionOptions,
+  ManagedJob,
   ManagedProcess,
   Tool,
   ToolContext,
@@ -18,12 +19,13 @@ import type {
 /** Shared process lifecycle for foreground and background execution tools. */
 export class ProcessManager {
   private readonly sessions = new Map<string, Map<string, ManagedProcess>>();
+  private readonly jobListeners = new Set<(sessionId: string, job: ManagedJob) => void>();
 
   constructor(private readonly maxOutputChars = BI_CONFIG.output.maxChars, readonly shells: Shells = executionShells()) {
     validateOutputLimit(maxOutputChars);
   }
 
-  start(command: string | LaunchCommand, context: ToolContext): { id: string; process: ManagedProcess } {
+  start(command: string | LaunchCommand, context: ToolContext, kind: 'foreground' | 'background' = 'foreground'): { id: string; process: ManagedProcess } {
     context.signal?.throwIfAborted();
     if (!context.sessionId?.trim()) throw new Error('Managed execution requires a session ID');
     const maxOutputChars = context.projectConfig?.output?.maxChars ?? this.maxOutputChars;
@@ -36,18 +38,24 @@ export class ProcessManager {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    const managed: ManagedProcess = { child, output: '' };
+    const managed: ManagedProcess = { child, output: '', background: kind === 'background' };
     const stdoutDecoder = new StringDecoder('utf8');
     const stderrDecoder = new StringDecoder('utf8');
     child.stdout?.on('data', (chunk: Buffer) => appendOutput(managed, stdoutDecoder.write(chunk), maxOutputChars));
     child.stderr?.on('data', (chunk: Buffer) => appendOutput(managed, stderrDecoder.write(chunk), maxOutputChars));
     child.stdout?.on('end', () => appendOutput(managed, stdoutDecoder.end(), maxOutputChars));
     child.stderr?.on('end', () => appendOutput(managed, stderrDecoder.end(), maxOutputChars));
-    child.on('close', (code, signal) => { managed.exited = { code, signal }; });
+    const id = randomUUID();
+    child.on('close', (code, signal) => {
+      managed.exited = { code, signal };
+      if (!managed.background || this.get(id, context.sessionId) !== managed) return;
+      for (const listener of this.jobListeners) {
+        try { listener(context.sessionId, { id, exited: managed.exited }); } catch { /* Observers cannot affect process cleanup. */ }
+      }
+    });
     child.on('error', () => { if (!child.pid) managed.exited = { code: null, signal: null }; });
     child.stdin?.on('error', () => { /* The process may close stdin during a write. */ });
     if (launch.stdinScript) child.stdin.write(launch.stdinScript);
-    const id = randomUUID();
     const processes = this.sessions.get(context.sessionId) ?? new Map<string, ManagedProcess>();
     processes.set(id, managed);
     this.sessions.set(context.sessionId, processes);
@@ -60,6 +68,22 @@ export class ProcessManager {
 
   list(sessionId: string): Array<{ id: string; running: boolean; output: string }> {
     return Array.from(this.sessions.get(sessionId) ?? [], ([id, p]) => ({ id, running: !p.exited, output: p.output }));
+  }
+
+  /** List recent user-visible jobs without reading their captured output. */
+  listJobs(sessionId: string): ManagedJob[] {
+    const jobs: ManagedJob[] = [];
+    for (const [id, process] of this.sessions.get(sessionId) ?? []) {
+      if (!process.background) continue;
+      jobs.push({ id, exited: process.exited });
+      if (jobs.length > 100) jobs.shift();
+    }
+    return jobs.reverse();
+  }
+
+  onJobFinished(listener: (sessionId: string, job: ManagedJob) => void) {
+    this.jobListeners.add(listener);
+    return () => { this.jobListeners.delete(listener); };
   }
 
   /** This manager belongs to one extension instance; retire all its handles on a Pi boundary. */
@@ -136,7 +160,7 @@ export function createExecutionTools(
     execTool('background', `Start a ${preferred} command in the background`, { command: 'string' }, async (a, c) => {
       const command = str(a, 'command');
       if (!await authorize(command, c, preferred)) return { success: false, error: 'Command denied by execution policy' };
-      const { id, process } = processManager.start(command, c);
+      const { id, process } = processManager.start(command, c, 'background');
       await once(process.child, 'spawn');
       return { success: true, output: id, metadata: { processId: id } };
     }),
@@ -174,7 +198,7 @@ export function createExecutionTools(
       if (a.processId !== undefined || typeof a.command !== 'string') return { success: false, error: 'command is required to start a terminal' };
       const command = str(a, 'command');
       if (!await authorize(command, c, preferred)) return { success: false, error: 'Command denied by execution policy' };
-      const { id, process } = processManager.start(command, c);
+      const { id, process } = processManager.start(command, c, 'background');
       await once(process.child, 'spawn');
       return { success: true, output: id, metadata: { processId: id } };
     }),

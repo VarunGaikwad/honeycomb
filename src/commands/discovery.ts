@@ -1,5 +1,7 @@
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import type { PermissionController } from '../extension/permission-modes/index.ts';
+import { permittedMetadataPath } from '../extension/permission-modes/metadata.ts';
+import { loadPermissionRules } from '../extension/permission-modes/rules.ts';
 import { fit, literal } from '../tui/text.ts';
 import { readGoalState } from './goal/state.ts';
 
@@ -67,16 +69,30 @@ export function registerDiscoveryCommands(pi: ExtensionAPI, permissions: Permiss
     },
   });
   pi.registerCommand('context', {
-    description: 'Show context usage and metadata counts',
-    async handler(_args, ctx) {
+    description: 'Show context usage, or list permitted workspace instruction files with /context details',
+    async handler(args, ctx) {
+      if (!ctx.hasUI || !['tui', 'rpc'].includes(ctx.mode)) return;
+      const input = args.trim();
+      if (input && input !== 'details') return ctx.ui.notify('Usage: /context [details]', 'warning');
       const usage = ctx.getContextUsage();
       const options = ctx.getSystemPromptOptions();
-      await show(ctx, 'Context', [
+      const rows = [
         `Estimated tokens: ${usage?.tokens ?? 'unknown'}`,
         `Context window: ${usage?.contextWindow ?? 'unknown'}`,
         `Estimated free: ${usage && usage.tokens !== null ? Math.max(0, usage.contextWindow - usage.tokens) : 'unknown'}`,
         `Active tools: ${pi.getActiveTools().length}; context files: ${options.contextFiles?.length ?? 0}; skills: ${options.skills?.length ?? 0}`,
-      ]);
+      ];
+      if (input === 'details') {
+        rows.push('', 'Loaded workspace instruction files (not the exact context after compaction):');
+        const { invalid, rules } = loadPermissionRules(ctx.cwd, () => {});
+        const files = !invalid ? (options.contextFiles ?? []).slice(0, 100).flatMap(({ path }) => {
+          const file = permittedMetadataPath(ctx.cwd, permissions.mode, path, rules);
+          return file ? [file.relative] : [];
+        }) : [];
+        rows.push(...new Set(files.length ? files : ['No permitted workspace instruction files to list.']));
+        if ((options.contextFiles?.length ?? 0) > 100) rows.push('Checked the first 100 context-file entries.');
+      }
+      await show(ctx, 'Context', rows);
     },
   });
   pi.registerCommand('status', {

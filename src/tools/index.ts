@@ -36,6 +36,7 @@ export function createToolSystem(options: { askUser?: AskUserFn; config?: BiConf
     registry,
     dispatcher: new ToolDispatcher(registry, config.output.maxChars),
     processManager: execution.processManager,
+    journal,
   };
 }
 

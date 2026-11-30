@@ -16,6 +16,7 @@ import { readGoalState } from '../../commands/goal/state.ts';
 import { selectedLspServer } from '../lsp-menu.ts';
 import { WEB_FETCH_FLAG } from '../../tools/web-fetch.ts';
 import { getTavilyKey, WEB_SEARCH_FLAG, webSearchSetupTip } from '../../tools/web-search.ts';
+import { imageMime } from '../../tools/image-read.ts';
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dontAsk' | 'bypassPermissions';
 const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto'];
@@ -189,12 +190,16 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
     const combinedGit = isCommit || toolName === 'git_add' || toolName === 'git_checkout' || (toolName === 'git_branch' && typeof (input as Record<string, unknown>).name === 'string');
     const webFetch = toolName === 'web_fetch';
     const webSearch = toolName === 'web_search';
-    const combined = (combinedGit || webSearch || ['bash', 'powershell', 'background', 'terminal', 'run_code', 'delete', 'notebook_edit', 'lsp', 'web_fetch'].includes(toolName)) && typeof ctx.sessionManager?.getSessionId === 'function';
+    const image = toolName === 'read' && !!imageMime((input as Record<string, unknown>)?.path);
+    const combined = (combinedGit || webSearch || image || ['bash', 'powershell', 'background', 'terminal', 'run_code', 'delete', 'notebook_edit', 'lsp', 'web_fetch'].includes(toolName)) && typeof ctx.sessionManager?.getSessionId === 'function';
     if (combined) commitApprovals.delete(toolCallId);
     const started = epoch;
     const args = input as Record<string, unknown>;
     const deny = (reason: string) => block(toolName, reason);
     const mcpResource = isMcpResourceTool(toolName);
+    const imageModel = image ? ctx.model : undefined;
+    const imageEnabled = () => ctx.hasUI && ctx.isProjectTrusted?.() && ctx.model === imageModel && imageModel?.input?.includes('image') === true;
+    if (image && (!combined || !imageEnabled())) return deny('Image attachments require an interactive trusted project and an image-capable model.');
     const mcpResourceEnabled = () => {
       const server = pi.getFlag?.(MCP_RESOURCE_SERVER_FLAG);
       return ctx.hasUI && ctx.isProjectTrusted?.() && validMcpServerName(server) && args?.server === server;
@@ -256,7 +261,8 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
       const allowOnce = isCommit ? 'Yes, commit once' : 'Allow once';
       const selected = await prompter.choose(ctx, {
         title,
-        preview: [{ text: decision.reason, color: 'dim' }, ...(server ? [{ text: `Server: ${server} --stdio` }] : []), ...preview],
+        preview: [{ text: decision.reason, color: 'dim' }, ...(server ? [{ text: `Server: ${server} --stdio` }] : []),
+          ...(imageModel ? [{ text: `Model: ${imageModel.provider}/${imageModel.id}` }] : []), ...preview],
         options: [
           { value: allowOnce, label: isCommit ? allowOnce : 'Yes, allow once' },
           ...(canSave ? [{ value: 'Allow exact call for session', label: 'Yes, exact call for this session' }] : []),
@@ -267,12 +273,12 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
       if (selected === allowOnce || (selected === 'Allow exact call for session' && canSave)) {
         if (!stillCurrent() || !recheck() || approvalKey(ctx.cwd, toolName, args) !== key ||
             (server && !ctx.isProjectTrusted?.()) || (webFetch && !webFetchEnabled()) || (webSearch && !webSearchEnabled()) ||
-            (mcpResource && !mcpResourceEnabled())) return deny('Permission context changed while waiting for approval.');
+            (image && !imageEnabled()) || (mcpResource && !mcpResourceEnabled())) return deny('Permission context changed while waiting for approval.');
         if (combined) {
           // The prompt authorizes only this exact tool call.
           commitApprovals.set(toolCallId, (executionCtx, executionArgs, executionTool, executionServer) =>
             executionTool === toolName && executionServer === server && executionCtx.sessionManager.getSessionId() === sessionId && stillCurrent() && recheck(executionArgs) &&
-            approvalKey(executionCtx.cwd, toolName, executionArgs) === key);
+            (!image || (executionCtx.model === imageModel && imageEnabled())) && approvalKey(executionCtx.cwd, toolName, executionArgs) === key);
         }
         if (selected === 'Allow exact call for session') approvals.add(key);
         return undefined;

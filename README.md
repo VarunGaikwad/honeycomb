@@ -82,18 +82,24 @@ Inside pi:
 - `/goal edit <objective>`, `/goal budget <1-50>` — update the objective or iteration limit
 - `/diff [staged|unstaged]` — browse tracked Git changes without a model call
 - `/doctor` — diagnose Honeycomb preferences, permission rules, inactive tools, and Git availability
-- `/tasks` — view the current branch's goal and todos
+- `/tasks [jobs]` — view the current branch's goal and todos, or inspect managed jobs
 - `/allowed-tools` — read-only alias for `/permissions`; `/checkpoint` — alias for `/rewind` (latest eligible Honeycomb file operation only)
 - `/verify [focus]` — ask the current agent to inspect and run permitted checks; in Plan mode, propose checks only
 - `/plan [request]` — enter Plan mode or start a planning turn; `/plan show` displays the session note subject to read rules
 - `/security-review staged|unstaged` — explicitly approve a bounded local diff for a separate tool-free model review
-- `/help`, `/skills`, `/context`, `/status` — local command discovery and session metadata
+- `/help`, `/skills`, `/context [details]`, `/status` — local command discovery and session metadata
+- `/stats [recent <1–10>]` — local session usage, not provider billing
+- `/memory [note-number]`, `/remember <note>` — browse project notes or append one with confirmation
+- `/rules [relative-path|clear]` — select or clear a branch-local path for scoped project instructions
+- `/hooks [jobs on|off]` — opt in to local job completion notifications
+- `/claude-migrate` — preview where your own Claude commands and skills can be migrated
 - `/tool-search [name]` — search registered tool names and see which are active without calling them
 - `/lsp` — open the optional language server setup menu
 - `/worktree [list|create <directory-name>|leave]` — list Git checkouts, create a detached checkout, or find your way back to the main checkout
 - `/btw [question]` — ask a standalone question without adding it to the main transcript
-- `/rewind` — preview and restore the latest tracked Honeycomb file operation
+- `/rewind` — preview and restore the latest tracked Honeycomb file operation; `/rewind history [turn]` is preview only
 - `/review` — reviews the current changes
+- `/review-diff quality|tests staged|unstaged [--json]` — a separate, tool-free review of an approved local diff
 - `/simplify` — looks for opportunities to simplify code
 - Interactive mode uses a responsive welcome panel, prompt chevron, status footer, and collapsible tool output. The detailed footer shows session usage across all recorded entries (including other branches), estimated cost, and elapsed wall time including time away. Set `ui.footerStyle` to `"compact"` in `.pi/config.json` to use the original compact footer; the default is `"detailed"`. Use **Ctrl+O** (Pi's default) to expand tool output and `/session` to see usage statistics.
 - Select a bundled theme in `/settings` → **Theme**: `honeycomb-light`, `honeycomb-dark`,
@@ -118,20 +124,51 @@ not guarantee a goal will finish within the iteration budget.
 | --- | --- |
 | `/diff` | TUI only. Tab switches staged/unstaged; use arrows and Enter to load one file's patch on demand. `n`/`p` opens the next/previous patch; Esc goes back or closes the picker. Untracked files and submodule changes are omitted. The viewer honors `git_diff` rules, asks before showing sensitive paths, and does not modify the worktree or index. |
 | `/doctor` | Read-only diagnostics in TUI or RPC. Shows effective settings and why supported preferences were ignored, without printing raw config or credential values. TUI also shows whether Honeycomb's editor is active and how that affects its shortcuts. Use `/permissions` for rule details and `/hotkeys` for all bindings. |
-| `/tasks` | Read-only dashboard in TUI or RPC. Goal state and todos follow the active transcript branch. Verification is the agent's latest report, not an independent check. Use `/goal` to manage the goal. |
+| `/tasks [jobs]` | Read-only. Todos and goal state follow the active branch; verification is agent-reported. In TUI press Tab for the newest 100 managed jobs (`background` and `terminal`); Enter shows up to 8,000 characters of permitted output, `r` refreshes, Esc goes back. RPC `/tasks jobs` shows status only. Plan mode and restrictive `process` rules can hide jobs. The view never starts, stops or sends input to jobs. |
 | `/help [command]` | Lists discovered extension, prompt and skill commands. Pi TUI built-ins are not included in discovery; `/clear` corresponds to `/new`, `/config` to `/settings`, and `/exit` to `/quit`. |
 | `/skills` | Lists loaded skill metadata and separately lists exposed skill commands; does not read skill bodies. |
-| `/context` | Shows estimated token usage and metadata counts, not prompt or file contents. Usage can be unknown. |
+| `/context [details]` | Shows estimated token usage and metadata counts. `details` lists permitted workspace instruction paths from Pi's prompt metadata, not file contents or exact context after compaction. |
+| `/stats [recent <1–10>]` | Current-session totals in TUI or RPC. In a trusted idle TUI outside Plan and No prompts, `recent` asks before aggregating logs from Pi's active session directory. Only same-workspace logs up to 4 MiB are counted; saved branches are included and forks may duplicate history. No transcript text or provider quota is shown. Use `session_stats:*` to restrict access. |
 | `/status` | Shows local model, trust, permission mode, active tool count and goal status. No provider quota request is made. |
 | `/verify [focus]` | Starts a model turn with the focus text and current conversation. The agent inspects checks and uses existing tool permissions; in Plan mode it is instructed to propose checks only. |
 | `/plan [request]` | Idle TUI only. Enters Plan without starting a turn unless a request is supplied; `/plan show` displays the session note if read rules allow it. It does not leave No prompts or Bypass, or approve implementation. |
 | `/security-review staged\|unstaged` | Idle TUI only, outside Plan and No prompts. Sends the selected tracked local diff (maximum 12 KB) to the selected provider only after confirmation; protected diffs are refused. No conversation or tools are sent. Provider retention policies apply. |
-
-These four views do not start a model turn or send their output to the provider. RPC receives bounded notifications; print and JSON modes do not display the panels.
-
-For user-owned Claude commands and skills, migrate manually: review `.claude/commands/*.md` and adapt them to `.pi/prompts/*.md`, and review `.claude/skills/` for migration to `.agents/skills/`. Adapt arguments and tool names to Pi and Honeycomb. Honeycomb does not automatically import these files, expand shell commands, run hooks, or grant their `allowed-tools` permissions.
+| `/review-diff quality\|tests staged\|unstaged [--json]` | Same consent and scope as `/security-review`, in a trusted project. Choose correctness/maintainability or test coverage. `--json` displays a schema-validated report locally or rejects malformed output. Neither role runs tests, tools, or a separate agent. `/review` still reviews the local working tree as before. |
 | `/btw` | Idle TUI only, outside Plan and No prompts. After confirmation, the active provider receives the question, but no main transcript, project files, or tools. Esc cancels. Usage is shown separately in the overlay. Provider retention policies still apply. Inline questions can appear in Pi's input history; use bare `/btw` for a separate input field. |
 | `/rewind` | Idle TUI only, outside Plan and No prompts. Previews the affected paths and always asks for confirmation. Supports tracked `edit`, `write`, `apply_patch`, and `notebook_edit`; a newly created file can be removed, but parent directories are left in place. Refuses changed files. Multi-file rollback is best-effort and reports incomplete restores. History is bounded and in memory; it does not survive branch changes, reload, or session switch. Shell commands, Git state, and conversation history are not rewound. |
+| `/rewind history [turn]` | List tracked turns or preview created/modified paths for one turn. Turn numbers are local to the current branch lifetime. This does not restore files, show file bodies, or navigate the conversation; use bare `/rewind` for the last operation and Pi `/tree` for conversation navigation. |
+| `/hooks [jobs on\|off]` | Local completion notifications for permitted managed jobs. Off by default and reset on branch/session changes or reload. Does not run scripts or display job output. |
+| `/claude-migrate` | Trusted idle TUI or RPC. Lists eligible `.claude/commands/*.md` → `.pi/prompts/` and `.claude/skills/*/SKILL.md` → `.agents/skills/` mappings. Names only: review and adapt your own files manually. It does not read the bodies, copy files, expand shell commands, run hooks, or grant `allowed-tools`. |
+
+The `todo` tool also supports `update`, optional `description`, `status`
+(`pending`, `in_progress`, `completed`), and `blockedBy` (existing task IDs).
+`blockedBy: []` clears dependencies. Older todo entries remain readable. These
+fields are for tracking, not automatic job execution.
+
+### Project notes and path-scoped instructions
+
+Use `/memory` or `/memory <number>` to browse the same `.pi/memory.json` used by
+the `memory` tool. `/remember <note>` previews and appends a note after approval.
+These commands need an idle trusted TUI outside Plan and No prompts; they don't
+send notes to a provider or add them to the model prompt. Inline notes may appear
+in Pi's input history. Avoid saving secrets: project notes are plain text on disk.
+
+To opt in to path-scoped instructions, put patterns and instructions in your
+trusted project's `.pi/config.json`, for example:
+
+```json
+{
+  "systemPrompt": {
+    "pathRules": [{ "pattern": "src/ui/**/*.ts", "instructions": "Use the shared terminal render helpers." }]
+  }
+}
+```
+
+In the TUI, run `/rules src/ui/panel.ts` to select an eligible file path on this
+branch (the file may not exist yet), `/rules` to show the selection, or `/rules clear`
+to clear it. Future turns receive only matching rules for that explicitly selected path.
+`*`, `?` and path components of `**` are supported. Rules do not change permissions,
+run hooks, or automatically import `.claude/rules/`.
 
 ### Tool discovery and file matching
 
@@ -146,7 +183,7 @@ symlinks, protected paths, and `.pi`/`.bi` state directories, and bounds both th
 scan and the results. It does not parse project `.gitignore` files.
 
 `grep` searches a workspace file or directory and returns matching lines as
-`path:line:text`. Supply exactly one of `query` and `pattern`.
+`path:line:text` by default. Supply exactly one of `query` and `pattern`.
 
 | Call | Matches |
 | --- | --- |
@@ -157,7 +194,17 @@ scan and the results. It does not parse project `.gitignore` files.
 Regex and filtered searches use ripgrep from Pi's agent `bin` directory or
 `PATH`. They follow ripgrep's traversal and file selection rules. Use `type`
 for a named ripgrep file type. Plain literal search also works without ripgrep
-and includes hidden and ignored files. All searches honor `filesystem.maxGrepMatches`.
+and includes hidden and ignored files. `output_mode: "files_with_matches"` lists
+file names; `"count"` returns `path:count` for files with matching lines (not the
+number of occurrences within a line). In `"content"` mode, `context: 0–10` adds
+surrounding lines marked `path-line-text`. `filesystem.maxGrepMatches` caps matches
+in content mode or the number of files in the other modes.
+
+Honeycomb's `read` can attach a workspace PNG or JPEG up to 2 MiB and 4,096 pixels
+on either axis. Omit `offset` and `limit`. Attachments require a trusted project,
+an interactive approval for that file, and an image-capable model. Protected,
+linked, and outside-workspace images are refused. The provider and local session
+may retain the attachment; don't approve files with secrets.
 
 `notebook_edit` edits the source of one existing cell in a local nbformat 4
 `.ipynb` file (up to 1 MiB). Read the notebook first, then provide `path`,
@@ -183,8 +230,9 @@ managed, configured or `PATH` TypeScript server is found, rotating working tips
 point to `/lsp`. The tool starts one process per approved query and is blocked
 in Plan and No prompts modes.
 For example, send `{"action":"definition","path":"src/index.ts","language_id":"typescript","line":0,"character":0}`.
-Positions are zero-based UTF-16. `references` and `hover` also take a position;
-`diagnostics` omits it and needs a server that supports pull or publishes on open.
+Positions are zero-based UTF-16. `implementation`, `references`, and `hover` also take a position.
+`document_symbols` shows symbols in one file; it and `diagnostics` omit the
+position. Diagnostics require a server that supports pull or publishes on open.
 
 Only use a server you trust: it receives the source file and workspace path,
 and can read other files or run code under your user account. This is not a
@@ -292,12 +340,13 @@ all tool groups are enabled by default:
 | `toolGroups.filesystem` / `execution` / `git` / `agent` / `advanced` | Registers or disables the corresponding tool group |
 | `filesystem.defaultReadLimit` | Default number of lines returned by `read` |
 | `filesystem.maxReadLineLength` | Maximum displayed characters per line before truncation |
-| `filesystem.maxGrepMatches` | Maximum matches returned by `grep` |
+| `filesystem.maxGrepMatches` | Maximum matching lines or files returned by `grep`, depending on the mode |
 | `git.defaultLogLimit` | Default number of commits shown by `git_log` (1–100) |
 | `execution.timeoutMs` | Timeout for foreground shell and JavaScript execution, in milliseconds |
 | `output.maxChars` | Maximum output returned/captured for a tool call |
 | `startup.autoEnableQuietStartup` | Adds `quietStartup: true` only when the project's Pi setting is unset; false disables this automatic change |
 | `systemPrompt.additional` | Extra project instructions, up to 8,000 characters; applied only when Pi trusts the project |
+| `systemPrompt.pathRules` | Optional project instructions for the path explicitly selected with `/rules`; at most 16 rules and 8,000 characters total |
 | `ui.startupMessage` | Session-start notification text outside the TUI |
 | `ui.workingTips` | Enable TUI tips while waiting for a reply and set their delay (default: 20 seconds) |
 | `ui.tagline`, `gettingStartedTitle`, `gettingStarted` | Welcome/header copy |

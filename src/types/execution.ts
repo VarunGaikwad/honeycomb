@@ -3,9 +3,15 @@ import type { ToolContext } from './tools.ts';
 
 export interface ManagedProcess {
   child: ChildProcess;
+  background?: boolean;
   output: string;
   outputTruncated?: boolean;
   exited?: { code: number | null; signal: NodeJS.Signals | null };
+}
+
+export interface ManagedJob {
+  id: string;
+  exited?: ManagedProcess['exited'];
 }
 
 export interface ExecutionOptions {

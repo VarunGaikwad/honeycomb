@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isProtectedWrite, resolvePermissionPath } from '../extension/permission-modes/paths.ts';
 import { writeUnlinkedFile } from './write-file.ts';
+import { MAX_MEMORY_NOTE, memoryPath, readMemory, writeMemory } from './memory-store.ts';
 import type { Args, Tool, ToolContext, ToolResult } from '../types/index.ts';
 
 /** Persistent project-local memory and checkpoints, with optional host delegation. */
@@ -11,13 +12,18 @@ export function createAdvancedTools(): Tool<Args>[] {
     makeTool('memory', 'Read, write, or append project-local agent memory', {
       action: 'string', content: 'string?',
     }, async (a, c) => {
-      const file = checkedStatePath(await stateDir(c, ''), 'memory.json');
-      const data = await readJson(file, { entries: [] as string[] });
-      if (a.action === 'read') return { success: true, output: data.entries.join('\n') };
-      if (a.action !== 'write' && a.action !== 'append') return { success: false, error: 'action must be read, write, or append' };
-      if (typeof a.content !== 'string') return { success: false, error: 'content is required' };
-      data.entries = a.action === 'write' ? [a.content] : [...data.entries, a.content];
-      await writeJson(file, data);
+      if (!['read', 'write', 'append'].includes(String(a.action))) return { success: false, error: 'action must be read, write, or append' };
+      const file = memoryPath(c.workingDirectory);
+      const write = a.action !== 'read';
+      const permitted = () => !c.signal?.aborted && c.canAccessMemory?.(file, write) !== false;
+      if (!permitted()) return { success: false, error: 'Project memory is not permitted' };
+      if (write && (typeof a.content !== 'string' || a.content.length > MAX_MEMORY_NOTE)) {
+        return { success: false, error: `content must be a string of at most ${MAX_MEMORY_NOTE} characters` };
+      }
+      const data = await readMemory(c.workingDirectory, file);
+      if (!permitted()) return { success: false, error: 'Project memory is not permitted' };
+      if (!write) return { success: true, output: data.entries.join('\n') };
+      await writeMemory(c.workingDirectory, data, a.action === 'write' ? [a.content as string] : [...data.entries, a.content as string], permitted);
       return { success: true, output: `Memory ${a.action} complete` };
     }),
     makeTool('checkpoint', 'Create or list file-content recovery checkpoints', {

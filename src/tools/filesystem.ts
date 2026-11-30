@@ -6,6 +6,7 @@ import { writeUnlinkedFile } from './write-file.ts';
 import { createGlobTool } from './glob.ts';
 import { createGrepTool } from './grep.ts';
 import { createNotebookTool } from './notebook.ts';
+import { imageMime, readImage } from './image-read.ts';
 import { BI_CONFIG } from '../config/index.ts';
 import { CONFIG_LIMITS } from '../config/limits.ts';
 import type { Args, Tool, ToolContext } from '../types/index.ts';
@@ -47,7 +48,7 @@ export function createFileSystemTools(options: {
     for (const file of files) saved?.delete(file);
   };
   return [
-    tool('read', 'Read a UTF-8 text file by line range. offset is 1-indexed; the default limit and line truncation length come from configuration.', {
+    tool('read', 'Read UTF-8 text by line range, or attach a small local PNG/JPEG after approval. Text offset is 1-indexed; omit offset and limit for images.', {
       path: 'string', offset: 'number?', limit: 'number?',
     }, async (a, c) => {
       const offset = a.offset === undefined ? 1 : a.offset as number;
@@ -61,7 +62,12 @@ export function createFileSystemTools(options: {
       if (!Number.isInteger(limit) || limit < 1) {
         return { success: false, error: 'read: "limit" must be a positive integer' };
       }
-      const file = await resolvePath(c, stringArg(a, 'path'));
+      const requested = stringArg(a, 'path');
+      const file = await resolvePath(c, requested);
+      if (imageMime(requested)) {
+        if (a.offset !== undefined || a.limit !== undefined) return { success: false, error: 'Omit offset and limit when reading images' };
+        return readImage(requested, file, c);
+      }
       const bytes = await fs.readFile(file);
       const stat = await fs.stat(file);
       const sessionSnapshots = snapshotsForSession(snapshots, c);
@@ -405,6 +411,7 @@ function lineNumberAt(text: string, position: number): number {
 
 export async function atomicReplace(file: string, contents: Buffer, mode: number, validate?: () => Promise<void>): Promise<void> {
   const target = await fs.realpath(file);
+  if (validate && target !== file) throw new Error('Replace target changed');
   const temp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${randomUUID()}.tmp`);
   let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
   try {

@@ -24,7 +24,7 @@ export function toolPresentation(name: string): ToolRenderers {
       if (isPartial) return new Text(theme.fg('dim', `${resultMarker}Running...`), 0, 0);
       const output = result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trimEnd();
       const lines = output ? output.split(/\r\n|\n|\r/) : [];
-      const hideRead = name === 'read' && !ctx.isError && !expanded;
+      const hideRead = name === 'read' && !ctx.isError && !expanded && !result.content.some(part => part.type === 'image');
       const limit = expanded ? lines.length : name === 'edit' || name === 'apply_patch' ? 7 : 3;
       const first = output ? [] : [ctx.isError ? 'Failed' : 'Done'];
       const shown = hideRead ? [`Read ${lines.length} line${lines.length === 1 ? '' : 's'} of output`] : [...first, ...lines.slice(0, limit)];

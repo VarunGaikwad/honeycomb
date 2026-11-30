@@ -2,6 +2,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BI_CONFIG } from './index.ts';
 import { CONFIG_LIMITS } from './limits.ts';
+import { parsePathRules, type PathRule } from './path-rules.ts';
 import { resolvePermissionPath } from '../extension/permission-modes/paths.ts';
 
 /** Safe per-project preferences; command and destructive-operation policies are not configurable here. */
@@ -25,6 +26,7 @@ export interface ProjectConfig {
   };
   systemPrompt?: {
     additional?: string;
+    pathRules?: PathRule[];
   };
 }
 
@@ -100,12 +102,14 @@ export async function loadProjectConfig(cwd: string, diagnose?: (issue: string) 
       systemPrompt.additional.length <= CONFIG_LIMITS.maxProjectPromptChars) {
       result.systemPrompt = { additional: systemPrompt.additional };
     }
+    const pathRules = parsePathRules(systemPrompt?.pathRules);
+    if (pathRules) result.systemPrompt = { ...result.systemPrompt, pathRules };
     if (diagnose) for (const section of ['filesystem', 'git', 'output', 'startup', 'ui', 'systemPrompt'] as const) {
       if (!Object.hasOwn(root, section)) continue;
       const raw = record(root[section]);
       if (!raw) { diagnose(`Ignored ${section}: expected an object.`); continue; }
       const effective = result[section] ?? {};
-      const supported = section === 'systemPrompt' ? { additional: '' } : BI_CONFIG[section];
+      const supported = section === 'systemPrompt' ? { additional: '', pathRules: [] } : BI_CONFIG[section];
       for (const key of Object.keys(supported)) if (Object.hasOwn(raw, key) && !Object.hasOwn(effective, key)) diagnose(`Ignored ${section}.${key}: wrong type or outside supported limits.`);
     }
     return result;

@@ -5,12 +5,12 @@ import { createUndoJournal, type UndoJournal } from './undo-journal.ts';
 import { isProtectedWrite } from '../extension/permission-modes/paths.ts';
 import { atomicReplace } from './filesystem.ts';
 import { writeUnlinkedFile } from './write-file.ts';
+import { createTodoDefinition } from './todo.ts';
 import type {
   AgentToolDefinition,
   AskQuestion,
   AskUserFn,
   Args,
-  Todo,
   Tool,
   ToolContext,
   ToolResult,
@@ -19,49 +19,10 @@ import type {
 
 /** In-memory agent helpers; undo only restores files unchanged since its own edit. */
 export function createAgentTools(options: { askUser?: AskUserFn; journal?: UndoJournal } = {}): Tool<Args>[] {
-  const fallbackTodos: Todo[] = [];
   const journal = options.journal ?? createUndoJournal();
   const undoStack = journal.entries;
   const definitions: AgentToolDefinition[] = [
-    {
-      name: 'todo',
-      description:
-        'Track progress on multi-step tasks (3+ steps). action: "list" | "add" (requires text) | "complete" | "remove" (both require id from add/list). In Pi, follows the current session branch.',
-      promptGuideline:
-        'Use todo for tasks with several distinct steps; skip it for single quick edits. Mark items complete as soon as they are done.',
-      shape: { action: 'string', text: 'string?', id: 'string?' },
-      execute: async (a: Args, context) => {
-        const store = context.todoStore;
-        const todos = store?.read() ?? fallbackTodos;
-        const action = a.action as string;
-        if (!['list', 'add', 'complete', 'remove'].includes(action))
-          return { success: false, error: 'action must be list, add, complete, or remove' };
-        if (action === 'list')
-          return {
-            success: true,
-            output: todos.length
-              ? todos.map((t) => `${t.done ? '[x]' : '[ ]'} ${t.id} ${t.text}`).join('\n')
-              : 'No todos',
-          };
-        if (action === 'add') {
-          if (typeof a.text !== 'string' || !a.text.trim())
-            return { success: false, error: 'text is required to add a todo' };
-          const item = { id: randomUUID(), text: a.text, done: false };
-          if (todos.length >= 100 || a.text.length > 1000) return { success: false, error: 'Todo limit exceeded' };
-          todos.push(item);
-          store?.write(todos);
-          return { success: true, output: item.id };
-        }
-        if (typeof a.id !== 'string' || !a.id)
-          return { success: false, error: 'id is required for complete and remove' };
-        const index = todos.findIndex((t) => t.id === a.id);
-        if (index < 0) return { success: false, error: 'Todo not found' };
-        if (action === 'complete') todos[index].done = true;
-        else if (action === 'remove') todos.splice(index, 1);
-        store?.write(todos);
-        return { success: true, output: 'Todo updated' };
-      },
-    },
+    createTodoDefinition(),
     ...(options.askUser ? [{
       name: 'ask_user',
       description:

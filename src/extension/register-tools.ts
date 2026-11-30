@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
-import { readTodos, TODO_ENTRY } from '../commands/tasks.ts';
+import { readTodos, TODO_ENTRY } from '../tools/todo.ts';
 import { askQuestion } from './ask-user.ts';
 import { createToolSystem } from '../tools/index.ts';
 import { nodeCommandPreview } from '../tools/execution.ts';
@@ -17,14 +17,20 @@ import { LSP_FLAG, resolveLspServer } from '../tools/lsp.ts';
 import { WEB_FETCH_FLAG } from '../tools/web-fetch.ts';
 import { getTavilyKey, WEB_SEARCH_FLAG, webSearchSetupTip } from '../tools/web-search.ts';
 import { clearLspSelection, registerLspMenu, selectedLspServer } from './lsp-menu.ts';
+import { imageMime } from '../tools/image-read.ts';
+import { showRewindHistory } from '../commands/rewind-history.ts';
 
-export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionController): void {
+const readOutputSchema = Type.Union([Type.String(), Type.Object({
+  type: Type.Literal('image'), data: Type.String(), mimeType: Type.String(), note: Type.String(),
+})]);
+
+export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionController) {
   // Pi supplies the UI context only while executing a tool. Keep the callback
   // injected at registration and bind the current context immediately before dispatch.
   let activeContext: ExtensionContext | undefined;
   const interactive = Boolean(process.stdin.isTTY);
   const prompter = permissionModes?.prompter ?? createPermissionPrompter();
-  const { registry, dispatcher, processManager } = createToolSystem(interactive ? {
+  const { registry, dispatcher, processManager, journal } = createToolSystem(interactive ? {
     askUser: async (questions): Promise<AskResult> => {
       const ctx = activeContext;
       if (!ctx?.hasUI || permissionModes?.mode === 'dontAsk') return { status: 'declined' };
@@ -85,13 +91,17 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
   pi.on?.('session_tree', () => retireProcesses(true));
   pi.on?.('session_shutdown', () => { clearLspSelection(pi); retireProcesses(false); });
 
-  let undoEpoch = 0;
-  if (permissionModes) {
-    pi.on?.('session_start', () => { undoEpoch++; });
-    pi.on?.('session_tree', () => { undoEpoch++; });
-    pi.on?.('session_shutdown', () => { undoEpoch++; });
+  let undoEpoch = 0, turnCount = 0;
+  let undoTurn: number | undefined;
+  if (permissionModes && journal) {
+    const retireHistory = () => { journal.reset(++undoEpoch); turnCount = 0; undoTurn = undefined; };
+    pi.on?.('session_start', retireHistory);
+    pi.on?.('session_tree', retireHistory);
+    pi.on?.('session_shutdown', retireHistory);
+    pi.on?.('turn_start', () => { undoTurn = ++turnCount; });
+    pi.on?.('turn_end', () => { undoTurn = undefined; });
   }
-  const undoContext = (ctx: ExtensionContext, signal?: AbortSignal): Pick<ToolContext, 'undoEpoch' | 'checkUndo' | 'confirmDestructive'> => {
+  const undoContext = (ctx: ExtensionContext, signal?: AbortSignal): Pick<ToolContext, 'undoEpoch' | 'undoTurn' | 'checkUndo' | 'confirmDestructive'> => {
     const epoch = undoEpoch;
     const mode = permissionModes?.mode ?? 'default';
     const checkUndo: NonNullable<ToolContext['checkUndo']> = entries => {
@@ -100,17 +110,22 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
       if (config.invalid || decidePermission(mode, 'undo', {}, ctx.cwd, config.rules).action === 'deny') return false;
       return entries.every(({ file: path, before }) => before === null ? decidePermission(mode, 'delete', { path }, ctx.cwd, config.rules).action !== 'deny' : ['write', 'edit'].every(tool => decidePermission(mode, tool, tool === 'write' ? { path, content: '' } : { path, old_str: '', new_str: '' }, ctx.cwd, config.rules).action !== 'deny'));
     };
-    return { undoEpoch: epoch, checkUndo, confirmDestructive: (operation, targets) => prompter.confirm(ctx, `Confirm ${operation}`, literal(targets, true), signal) };
+    return { undoEpoch: epoch, undoTurn, checkUndo, confirmDestructive: (operation, targets) => prompter.confirm(ctx, `Confirm ${operation}`, literal(targets, true), signal) };
   };
   const rewindCommand: Parameters<ExtensionAPI['registerCommand']>[1] = {
-    description: 'Preview and restore the last tracked Honeycomb file operation',
+    description: 'Restore the last tracked file operation, or inspect /rewind history [turn]',
     async handler(args, ctx) {
       if (!ctx.hasUI) return;
-      if (ctx.mode !== 'tui' || args.trim() || !ctx.isIdle() || ctx.hasPendingMessages()) {
-        ctx.ui.notify('Use /rewind without arguments in an idle terminal session.', 'warning');
-        return;
+      if (ctx.mode !== 'tui' || !ctx.isIdle() || ctx.hasPendingMessages()) {
+        return ctx.ui.notify('Use /rewind in an idle terminal session.', 'warning');
       }
-      if (!registry.has('undo')) return ctx.ui.notify('The Honeycomb agent tool group is disabled.', 'warning');
+      if (!registry.has('undo') || !journal || !permissionModes) return ctx.ui.notify('The Honeycomb agent tool group is disabled.', 'warning');
+      const input = args.trim();
+      if (input) {
+        const history = /^history(?:\s+(0|[1-9][0-9]{0,8}))?$/.exec(input);
+        if (!history) return ctx.ui.notify('Usage: /rewind [history [turn]]', 'warning');
+        return showRewindHistory(ctx, permissionModes, journal, undoEpoch, history[1] === undefined ? undefined : Number(history[1]));
+      }
       const guard = undoContext(ctx);
       const result = await dispatcher.dispatch({ name: 'undo', arguments: {} }, {
         ...guard, workingDirectory: ctx.cwd, sessionId: actualSessionId(ctx), signal: ctx.signal,
@@ -130,13 +145,17 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
       label: `🔧 ${tool.name}`,
       description: tool.description,
       ...(['lsp', 'web_fetch', 'web_search'].includes(tool.name) ? { defaultActive: false, executionMode: 'sequential' as const } : {}),
+      ...(tool.name === 'subagent' ? { defaultActive: false } : {}),
       ...(tool.promptSnippet ? { promptSnippet: tool.promptSnippet } : {}),
       ...(tool.promptGuidelines ? { promptGuidelines: tool.promptGuidelines } : {}),
       parameters: Type.Unsafe(tool.parameters as never),
-      ...(['ask_user', 'todo', 'edit', 'write', 'apply_patch', 'undo', 'notebook_edit'].includes(tool.name) ? { executionMode: 'sequential' as const } : {}),
+      ...(tool.name === 'read' ? { outputSchema: readOutputSchema } : {}),
+      ...(['ask_user', 'todo', 'memory', 'edit', 'write', 'apply_patch', 'undo', 'notebook_edit'].includes(tool.name) ? { executionMode: 'sequential' as const } : {}),
       ...toolPresentation(tool.name),
       async execute(toolCallId, params, callSignal, _onUpdate, ctx) {
-        const lifetime = ['bash', 'powershell', 'background', 'terminal', 'run_code', 'process', 'kill', 'grep', 'lsp', 'web_fetch', 'web_search'].includes(tool.name)
+        const attachImage = tool.name === 'read' && !!imageMime((params as Record<string, unknown>)?.path);
+        const lifetime = attachImage || ['bash', 'powershell', 'background', 'terminal', 'run_code', 'process', 'kill', 'grep',
+          'todo', 'memory', 'write', 'edit', 'apply_patch', 'undo', 'notebook_edit', 'lsp', 'web_fetch', 'web_search'].includes(tool.name)
           ? sessionLifetime.signal : undefined;
         const signal = lifetime && callSignal ? AbortSignal.any([callSignal, lifetime]) : lifetime ?? callSignal;
         activeContext = ctx;
@@ -157,10 +176,21 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
           return await prompter.confirm(ctx, title, text, signal) && permissionModes?.mode === mode;
         };
         const notebookEpoch = undoEpoch;
-        const notebookMode = permissionModes?.mode;
+        const callMode = permissionModes?.mode;
+        const imageModel = attachImage ? ctx.model : undefined;
+        const imageApprovalCurrent = () => {
+          if (!callMode || callMode !== permissionModes?.mode || signal?.aborted || !ctx.hasUI ||
+              !ctx.isProjectTrusted?.() || ctx.model !== imageModel || !imageModel?.input?.includes('image')) return false;
+          const config = loadPermissionRules(ctx.cwd, () => {});
+          return !config.invalid && decidePermission(callMode, 'read', params, ctx.cwd, config.rules).action === 'ask';
+        };
         const context: ToolContext = {
           sessionId,
           workingDirectory: ctx.cwd,
+          ...(attachImage ? {
+            authorizeImage: () => imageApprovalCurrent() && permissionModes?.consumeCommitApproval(toolCallId, ctx, params as Record<string, unknown>, tool.name) === true,
+            imageApprovalCurrent,
+          } : {}),
           ...(tool.name === 'lsp' ? { authorizeLsp: async (file: string) => {
             if (!permissionModes || !ctx.isProjectTrusted?.() || signal?.aborted) return;
             const server = await selectedLspServer(pi, ctx.cwd);
@@ -185,7 +215,14 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
           } } : {}),
           ...(tool.name === 'todo' ? { todoStore: {
             read: () => readTodos(ctx.sessionManager.getBranch()),
-            write: items => { if (!signal?.aborted) pi.appendEntry(TODO_ENTRY, items); },
+            write: items => { signal?.throwIfAborted(); pi.appendEntry(TODO_ENTRY, items); },
+          } } : {}),
+          ...(tool.name === 'memory' && permissionModes ? { canAccessMemory: (file: string, write: boolean) => {
+            if (!callMode || callMode !== permissionModes.mode || signal?.aborted) return false;
+            const config = loadPermissionRules(ctx.cwd, () => {});
+            return !config.invalid && decidePermission(callMode, 'memory', params, ctx.cwd, config.rules).action !== 'deny' &&
+              decidePermission(callMode, 'read', { path: file }, ctx.cwd, config.rules).action === 'allow' &&
+              (!write || decidePermission(callMode, 'write', { path: file, content: '' }, ctx.cwd, config.rules).action !== 'deny');
           } } : {}),
           signal,
           confirmDestructive: async (operation, target) => {
@@ -227,10 +264,11 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
           ...(['edit', 'write', 'apply_patch', 'undo'].includes(tool.name) ? undoContext(ctx, signal) : {}),
           ...(tool.name === 'notebook_edit' ? {
             undoEpoch: notebookEpoch,
+            undoTurn,
             checkNotebookEdit: () => {
-              if (!notebookMode || notebookEpoch !== undoEpoch || permissionModes?.mode !== notebookMode) return false;
+              if (!callMode || notebookEpoch !== undoEpoch || permissionModes?.mode !== callMode) return false;
               const config = loadPermissionRules(ctx.cwd, () => {});
-              return !config.invalid && decidePermission(notebookMode, tool.name, params, ctx.cwd, config.rules).action === 'ask';
+              return !config.invalid && decidePermission(callMode, tool.name, params, ctx.cwd, config.rules).action === 'ask';
             },
           } : {}),
         };
@@ -241,14 +279,17 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
         const result: DispatchResult = lifetime?.aborted
           ? { success: false, error: 'Tool session ended', errorCode: 'OPERATION_CANCELLED' }
           : dispatched;
+        const text = result.output ?? result.error ?? '';
         return {
-          content: [{ type: 'text' as const, text: result.output ?? result.error ?? '' }],
+          content: [{ type: 'text' as const, text }, ...(result.image ? [result.image] : [])],
+          ...(tool.name === 'read' && result.success ? { structuredContent: result.image ? { ...result.image, note: text } : text } : {}),
           details: { success: result.success, errorCode: result.errorCode, metadata: result.metadata },
           ...(result.success ? {} : { isError: true }),
         };
       },
     });
   }
+  return { processManager: registry.has('process') ? processManager : undefined, hasMemory: registry.has('memory') };
 }
 
 function actualSessionId(ctx: ExtensionContext): string {

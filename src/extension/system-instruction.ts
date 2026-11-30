@@ -5,10 +5,12 @@ import type {
 import { BI_CONFIG } from '../config/index.ts';
 import { loadProjectConfig } from '../config/project.ts';
 import type { PermissionController } from './permission-modes/index.ts';
+import { activePathRules } from './scoped-rules.ts';
 
 function buildBiSystemPrompt(
   options: NormalizedBuildSystemPromptOptions,
   projectInstructions?: string,
+  scoped?: ReturnType<typeof activePathRules>,
 ): string {
   const parts: string[] = [];
 
@@ -18,6 +20,9 @@ function buildBiSystemPrompt(
   parts.push(BI_CONFIG.systemPrompt.core.join('\n'));
   if (projectInstructions?.trim()) {
     parts.push(`<project_specific_instructions>\n${projectInstructions.trim()}\n</project_specific_instructions>`);
+  }
+  if (scoped) {
+    parts.push(`<path_scoped_instructions>\nApply these project instructions only when working on ${JSON.stringify(scoped.scope)}:\n\n${scoped.rules.map(rule => rule.instructions).join('\n\n')}\n</path_scoped_instructions>`);
   }
   parts.push(`Working directory: ${options.cwd}`);
 
@@ -61,10 +66,9 @@ export function registerSystemInstruction(pi: ExtensionAPI, permissionModes?: Pe
   pi.on('before_agent_start', async (event, ctx) => {
     // Project config is repository content. Only inject its prompt when Pi marks
     // the current project as trusted; the core bi prompt always stays in place.
-    const projectInstructions = ctx.isProjectTrusted()
-      ? (await loadProjectConfig(event.systemPromptOptions.cwd)).systemPrompt?.additional
-      : undefined;
+    const configured = ctx.isProjectTrusted() ? (await loadProjectConfig(event.systemPromptOptions.cwd)).systemPrompt : undefined;
+    const scoped = activePathRules(ctx, permissionModes?.mode ?? 'default', configured?.pathRules);
     const instruction = permissionModes ? `\n\nCurrent permission mode: ${permissionModes.label}. ${permissionModes.mode === 'plan' ? 'Investigate without changing project files. Use plan_note for the current session plan; implementation requires explicit approval.' : 'Tool calls are subject to the current permission gate and existing tool safety checks.'}` : '';
-    return { systemPrompt: buildBiSystemPrompt(event.systemPromptOptions, projectInstructions) + instruction };
+    return { systemPrompt: buildBiSystemPrompt(event.systemPromptOptions, configured?.additional, scoped) + instruction };
   });
 }

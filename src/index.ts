@@ -20,25 +20,35 @@ import {
 import { installTui } from './tui/index.ts';
 import { registerWorkingFeedback } from './tui/working-feedback.ts';
 import { createPermissionModes } from './extension/permission-modes/index.ts';
+import { registerScopedRulesCommand } from './extension/scoped-rules.ts';
+import { registerMemoryCommands } from './commands/memory.ts';
+import { registerClaudeMigrationPreview } from './commands/claude-migrate.ts';
+import { registerHooksCommand } from './commands/hooks.ts';
+import { registerStatsCommand } from './commands/stats.ts';
 
 // Pi extension entry point.
 // Loaded via the "pi.extensions" manifest in package.json.
 // Test with: pi -e ./
 export default function (pi: ExtensionAPI) {
   const permissionModes = createPermissionModes(pi);
-  registerTools(pi, permissionModes);
+  const { processManager, hasMemory } = registerTools(pi, permissionModes);
+  if (hasMemory) registerMemoryCommands(pi, permissionModes);
   registerSystemInstruction(pi, permissionModes);
+  registerScopedRulesCommand(pi, permissionModes);
   registerBtwCommand(pi, permissionModes);
   registerDiffCommand(pi, permissionModes);
   registerDiscoveryCommands(pi, permissionModes);
+  registerClaudeMigrationPreview(pi, permissionModes);
+  registerHooksCommand(pi, permissionModes, processManager);
+  registerStatsCommand(pi, permissionModes);
   registerDoctorCommand(pi, permissionModes);
   registerInitCommand(pi);
   registerPlanCommand(pi, permissionModes);
   registerGoalCommand(pi);
   registerReviewCommand(pi);
-  registerSecurityReviewCommand(pi, permissionModes);
+  registerSecurityReviewCommand(pi, permissionModes, { specialists: true });
   registerSimplifyCommand(pi);
-  registerTasksCommand(pi);
+  registerTasksCommand(pi, processManager && { processManager, permissions: permissionModes });
   registerVerifyCommand(pi, permissionModes);
   registerWorktreeCommand(pi, permissionModes);
   registerWorkingFeedback(pi);
