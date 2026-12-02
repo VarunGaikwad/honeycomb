@@ -1,61 +1,26 @@
 # Honeycomb
 
-A [Pi coding agent](https://pi.dev) extension package.
+Honeycomb extends the [Pi coding agent](https://pi.dev) with permission-aware tools,
+workflow commands, and a customizable terminal UI. Launch it with `bee` or load it directly in Pi.
 
-## Structure
+[Quick start](#usage) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [ISC license](LICENSE)
 
-```
-honeycomb/
-├── AGENTS.md                     # Coding-agent guidance
-├── package.json                  # Pi extension manifest and npm scripts
-├── package-lock.json             # Locked npm dependency versions
-├── .prettierrc                   # Formatting preferences
-├── tsconfig.json                 # TypeScript compiler configuration
-├── README.md                     # Usage and development documentation
-├── src/
-│   ├── index.ts                  # Pi extension entry point
-│   ├── config/                   # Low-code defaults for tools, UI, timeout, and prompt
-│   ├── extension/                # Pi tool registration, prompts, and startup settings
-│   │   ├── ask-user.ts           # Structured UI question helper
-│   │   ├── index.ts              # Extension module exports
-│   │   ├── quiet-startup.ts      # Project-local quiet-startup setting
-│   │   ├── register-tools.ts     # Bridges tool system into Pi's API
-│   │   └── system-instruction.ts # System prompt assembly
-│   ├── commands/                 # Slash commands
-│   │   ├── index.ts              # Slash module exports
-│   │   └── init.ts               # /init command
-│   ├── tools/                    # Tool implementations, registry, and dispatch
-│   │   ├── advanced.ts           # Advanced tools
-│   │   ├── agent.ts              # Agent interaction tools
-│   │   ├── dispatcher.ts         # Validates and executes tool calls
-│   │   ├── execution.ts          # Shell/process execution tools
-│   │   ├── filesystem.ts         # Filesystem tools
-│   │   ├── git.ts                # Git tools
-│   │   ├── index.ts              # Assembles and exports the tool system
-│   │   └── registry.ts           # Tool registration and lookup
-│   ├── tui/index.ts              # Branded TUI header and status footer
-│   └── types/                    # Shared tool and domain types
-│       ├── agent.ts
-│       ├── common.ts
-│       ├── execution.ts
-│       ├── index.ts
-│       └── tools.ts
-└── tests/                        # Node.js test-runner suites
-    ├── extension.test.ts         # Extension helper tests
-    └── tools.test.ts             # Tool registry, dispatcher, and tool tests
-```
+## What Honeycomb adds
 
-Keep TypeScript source and test files below 1000 lines. Split files by responsibility
-before they approach that limit.
+- Inspect and manage your session with `/diff`, `/doctor`, `/tasks`, and `/stats`.
+- Track multi-step work with `/goal`, branch-local todos, and project notes.
+- Control tool access with permission modes, per-tool rules, and interactive approvals.
+- Customize the terminal with compact or detailed status footers and bundled light and dark themes.
 
 ## Usage
 
-With `pi` already on your `PATH`, install Honeycomb from this checkout and launch it with `bee`:
+You'll need Node.js 22.19 or later, npm, and `pi` on your `PATH`.
 
 ```bash
+git clone https://github.com/VarunGaikwad/honeycomb.git
+cd honeycomb
 npm install -g .
 bee
-bee --help
 ```
 
 `bee` starts Pi with Honeycomb loaded and forwards Pi session arguments. The existing
@@ -458,12 +423,17 @@ for every run.
 
 ## Development
 
+Use Node.js 24 for local checks and install [ripgrep](https://github.com/BurntSushi/ripgrep)
+on your `PATH` for the full test suite.
+
 ```bash
-npm install        # install dev deps (types, tooling)
-npm run typecheck  # type-check the extension
-npm test           # run all tests (Node.js with TypeScript transform support)
-node --experimental-transform-types --test tests/tools/tools.test.ts # run one test file
+npm ci
+npm run typecheck
+npm test
+node --experimental-transform-types --test tests/ui/footer-render.test.ts
 ```
+
+See [AGENTS.md](AGENTS.md) for the source layout and project conventions.
 
 Host-provided packages (`@earendil-works/pi-coding-agent`, `typebox`, etc.)
 are declared as optional `peerDependencies` — pi supplies them at runtime.
