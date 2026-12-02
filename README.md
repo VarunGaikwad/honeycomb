@@ -342,6 +342,19 @@ terminates still-running managed process groups on POSIX and process trees on Wi
 Commands that leave their process group or outlive its exited leader are not
 covered by cleanup.
 
+### TUI activity indicator
+
+Thinking starts with `Thoughtweaving… · Model is reasoning` and a slowly pulsing lavender (`#B7A2ED`) `✧`.
+General work starts with `Materializing… · Agent is active` and a mint (`#90CEBA`) `✦` with an orbiting dot.
+Both phases have 15 wordings and cycle through alternatives such as `Synapsing…` and `Sparkforging…`.
+Each activity keeps its phrase for the current run and advances to the next one the
+next time that activity occurs in a new run. Tool and reply statuses pair a creative
+phrase with a plain description, for example `Pageflipping… · Reading files`,
+`Taskjuggling… · Running tools`, or `Wordsmithing… · Writing reply`. Descriptions come
+from events, not tool arguments, so they don't show filenames, search terms, or commands.
+When input or approval is needed, a static `◇ Waiting for your input…` takes priority.
+`BI_ASCII=1` uses ASCII symbols, separators, and ellipses; `NO_COLOR=1` disables the custom colors.
+
 ### Low-code configuration
 
 Edit [`src/config/bi.config.json`](src/config/bi.config.json) for common defaults;

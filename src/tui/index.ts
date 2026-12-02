@@ -22,10 +22,6 @@ type ModeSource = Pick<PermissionController, 'mode' | 'label' | 'cycle' | 'subsc
 export function installTui(ctx: ExtensionContext, permissions?: ModeSource, footerStyle: 'compact' | 'detailed' = 'detailed', animateHeader = false): void {
   const cycleKey = installPromptEditor(ctx, permissions?.cycle);
   ctx.ui.setHeader((tui, theme) => createWelcomeHeader(tui, theme, ctx, cycleKey, animateHeader));
-  ctx.ui.setWorkingIndicator?.({
-    frames: (ASCII ? ['*', '+', '.'] : ['✳', '✶', '✻', '✽']).map(frame => ctx.ui.theme.fg('accent', frame)),
-    intervalMs: 120,
-  });
 
   ctx.ui.setFooter((tui, theme, footerData) => {
     const unsubscribeMode = permissions?.subscribe(() => tui.requestRender());
