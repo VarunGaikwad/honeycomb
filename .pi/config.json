@@ -10,6 +10,9 @@
   "output": {
     "maxChars": 100000
   },
+  "ui": {
+    "footerStyle": "compact"
+  },
   "startup": {
     "autoEnableQuietStartup": true
   },

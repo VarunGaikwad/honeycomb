@@ -33,6 +33,17 @@ function words(command: string): string[] | undefined {
   return result;
 }
 
+/** Only remember literal standalone commands, or a literal command following an absolute cd. */
+export function rememberedShellCommand(command: string, cwd: string): { command: string; cwd: string } | undefined {
+  const literal = (value: string) => !!value && !value.includes('#') && !!words(value)?.length;
+  if (literal(command)) return { command, cwd };
+  // The only supported chain changes directory with the shell builtin; no other
+  // command in the chain can alter the subsequent command's context.
+  const match = /^cd (\/[a-zA-Z0-9_./-]+) && (.+)$/.exec(command);
+  if (!match || path.resolve(match[1]!) !== match[1] || !literal(match[2]!)) return undefined;
+  return { command: match[2]!, cwd: match[1]! };
+}
+
 /** Tokenize command words and separators for hard-denial detection only. */
 function tokenize(command: string): { segments: string[][]; nested: string[]; outputs: string[]; links: string[] } | undefined {
   const segments: string[][] = [[]];

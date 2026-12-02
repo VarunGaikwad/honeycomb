@@ -279,6 +279,30 @@ test('No prompts and noninteractive contexts decline the underlying tool confirm
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test('remembered Bash command executes without a second confirmation', async () => {
+  const { registerTools } = await import('../../src/extension/register-tools.ts');
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'bi-remember-bash-'));
+  try {
+    const h = host();
+    registerTools(h.pi, h.controller);
+    const ctx: any = context(cwd);
+    ctx.isProjectTrusted = () => true;
+    let prompts = 0, confirmations = 0;
+    ctx.ui.select = async () => { prompts++; return 'Remember bash command for session'; };
+    ctx.ui.confirm = async () => { confirmations++; return false; };
+    await h.emit('session_start', {}, ctx);
+    const input = { command: 'echo hello' };
+    for (const id of ['first', 'repeat']) {
+      assert.equal(await h.emit('tool_call', { toolName: 'bash', toolCallId: id, input }, ctx), undefined);
+      const result = await h.tools.get('bash').execute(id, input, undefined, undefined, ctx);
+      assert.equal(result.isError, undefined);
+      assert.match(result.content[0].text, /hello/);
+    }
+    assert.equal(prompts, 1);
+    assert.equal(confirmations, 0);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test('git commit combines approvals and binds them to one exact call', async () => {
   const { registerTools } = await import('../../src/extension/register-tools.ts');
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'bi-commit-approval-'));

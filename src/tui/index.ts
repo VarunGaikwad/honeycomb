@@ -3,7 +3,7 @@ import { visibleWidth } from '@earendil-works/pi-tui';
 import { basename } from 'node:path';
 import { readGitStatus } from '../tools/git.ts';
 import type { PermissionController, PermissionMode } from '../extension/permission-modes/index.ts';
-import { installPromptEditor } from './editor.ts';
+import { hasBiPromptEditor, installPromptEditor } from './editor.ts';
 import { createWelcomeHeader, displayModel } from './header.ts';
 import { compactNumber, durationText, footerStats } from './footer-stats.ts';
 import { ASCII, fit, glyphs, literal } from './text.ts';
@@ -70,24 +70,30 @@ export function installTui(ctx: ExtensionContext, permissions?: ModeSource, foot
         const [label, color, symbol] = badges[mode];
         const marker = `${ASCII ? (symbol === '⏸' ? '||' : '>>') : symbol} `;
         const full = theme.fg(color, marker + label);
-        const hint = theme.fg('dim', ` (${cycleKey} to cycle)`);
         const badge = permissions ? (visibleWidth(full) <= width ? full : theme.fg(color, permissions.label)) : '';
-        const left = badge + (permissions && visibleWidth(badge + hint) <= width ? hint : '');
         const branch = footerData.getGitBranch();
-        const context = ctx.getContextUsage?.();
         const cwd = literal(basename(ctx.cwd) || ctx.cwd);
-        if (footerStyle === 'compact') {
-          const parts = [displayModel(ctx.model), cwd + (branch ? ` (${literal(branch)}${dirty ? '*' : ''})` : ''),
-            ...(context?.percent != null ? [`${Math.round(context.percent)}% context`] : [])];
-          const status = () => parts.join(` ${glyphs.sep} `);
-          while (parts.length && visibleWidth(status()) + visibleWidth(left) + (left ? 3 : 0) > width) parts.pop();
-          const text = status();
-          return [text ? left + ' '.repeat(Math.max(0, width - visibleWidth(left) - visibleWidth(text))) + theme.fg('dim', text) : fit(left, width)];
-        }
+        const name = !hasBiPromptEditor(ctx) ? ctx.sessionManager.getSessionName?.() : undefined;
+        const nameLine = name ? fit(literal(name), width) : '';
+        const sessionLine = nameLine ? [theme.fg('dim', ' '.repeat(Math.max(0, width - visibleWidth(nameLine))) + nameLine)] : [];
         const entries = ctx.sessionManager.getEntries();
         const key = `${ctx.sessionManager.getSessionId()}:${ctx.sessionManager.getLeafId()}:${entries.length}`;
         if (!cachedStats || cacheKey !== key) { cachedStats = footerStats(entries); cacheKey = key; }
         const stats = cachedStats;
+        if (footerStyle === 'compact') {
+          const thinking = ctx.thinkingLevel && ctx.thinkingLevel !== 'off' ? (ASCII ? ' (thinking)' : ' 💭') : '';
+          const location = cwd + (branch ? ` ${literal(branch)}${dirty ? (ASCII ? ' *' : ' ●') : ''}` : '');
+          const average = stats.prompts ? stats.cost / stats.prompts : 0;
+          const parts = [displayModel(ctx.model) + thinking, location, `$${stats.cost.toFixed(2)} (~$${average.toFixed(2)}/prompt)`];
+          const status = () => parts.join(` ${glyphs.side} `);
+          while (parts.length > 1 && visibleWidth(status()) > width) parts.pop();
+          const runHint = ctx.isIdle() ? '' : theme.fg('dim', `${badge ? ` ${glyphs.sep} ` : ''}esc to interrupt`);
+          const modeLine = visibleWidth(badge + runHint) <= width ? badge + runHint : badge || runHint;
+          return [...sessionLine, theme.fg('dim', fit(status(), width)), ...(modeLine ? [fit(modeLine, width)] : [])];
+        }
+        const hint = theme.fg('dim', ` (${cycleKey} to cycle)`);
+        const left = badge + (permissions && visibleWidth(badge + hint) <= width ? hint : '');
+        const context = ctx.getContextUsage?.();
         const percent = context?.percent == null ? null : Math.max(0, Math.min(100, Math.floor(context.percent)));
         const bar = percent === null ? '? context' : `${(ASCII ? '#' : '▰').repeat(Math.round(percent / 10))}${(ASCII ? '-' : '▱').repeat(10 - Math.round(percent / 10))} ${percent}%`;
         const model = displayModel(ctx.model) + (ctx.thinkingLevel && ctx.thinkingLevel !== 'off' ? ` · ${literal(ctx.thinkingLevel)}` : '');
@@ -114,7 +120,7 @@ export function installTui(ctx: ExtensionContext, permissions?: ModeSource, foot
           while (shown.length > 1 && visibleWidth(joined()) > width) shown.pop();
           return fit(joined(), width);
         };
-        return [line(first.slice(0, -1), first.at(-1)), theme.fg('dim', line(second, cost)), ...(left ? [fit(left, width)] : [])];
+        return [...sessionLine, line(first.slice(0, -1), first.at(-1)), theme.fg('dim', line(second, cost)), ...(left ? [fit(left, width)] : [])];
       },
     };
   });

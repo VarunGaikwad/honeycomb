@@ -9,7 +9,7 @@ import { isMcpResourceTool, MCP_RESOURCE_SERVER_FLAG, validMcpServerName } from 
 import { MODE_ENTRY, restorePermissionMode } from './state.ts';
 import { discardPlanNote, MAX_PLAN_BYTES, planNotePath, readPlanNote, writePlanNote } from './plan-note.ts';
 import { previewToolCall } from './preview.ts';
-import { classifyShell } from './shell.ts';
+import { classifyShell, rememberedShellCommand } from './shell.ts';
 import { availableShellTool, executionShells, shellForTool } from '../../tools/shells.ts';
 import { resolvePermissionPath } from './paths.ts';
 import { readGoalState } from '../../commands/goal/state.ts';
@@ -54,6 +54,7 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
   let turnDeclines = 0, sessionDeclines = 0;
   const listeners = new Set<() => void>();
   const approvals = new Set<string>();
+  const bashApprovals = new Set<string>();
   const commitApprovals = new Map<string, (ctx: ExtensionContext, args: Record<string, unknown>, tool: string, server?: string) => boolean>();
   const denials: PermissionActivity[] = [];
   const prompter = createPermissionPrompter();
@@ -77,6 +78,7 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
     mode = next;
     epoch++;
     approvals.clear();
+    bashApprovals.clear();
     commitApprovals.clear();
     if (next !== 'plan') pendingPlan = undefined;
     if (persist) pi.appendEntry?.(MODE_ENTRY, { mode: next });
@@ -84,7 +86,7 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
     return true;
   };
   const cycleMode = () => { change(cycle[(cycle.indexOf(mode) + 1) % cycle.length]!); };
-  registerPermissionRules(pi, () => ({ mode: labels[mode], approvals: approvals.size, denials }));
+  registerPermissionRules(pi, () => ({ mode: labels[mode], approvals: approvals.size + bashApprovals.size, denials }));
   pi.registerTool?.({
     name: 'plan_note', label: 'Plan note', description: 'Write the current session plan note in Plan mode.',
     defaultActive: false,
@@ -104,7 +106,7 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
   pi.on('session_start', async (event, ctx) => {
     epoch++;
     commitApprovals.clear();
-    approvals.clear(); denials.length = 0; pendingPlan = undefined; priorTools = undefined; mode = 'default'; turnDeclines = 0; sessionDeclines = 0;
+    approvals.clear(); bashApprovals.clear(); denials.length = 0; pendingPlan = undefined; priorTools = undefined; mode = 'default'; turnDeclines = 0; sessionDeclines = 0;
     launchMode = pi.getFlag?.('permission-mode') as string | undefined;
     bypassConfirmed = false;
     if (launchMode && ![...cycle, 'dontAsk', 'bypassPermissions'].includes(launchMode as PermissionMode)) throw new Error(`Invalid permission mode: ${launchMode}`);
@@ -127,6 +129,7 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
   pi.on('session_shutdown', event => {
     epoch++;
     approvals.clear();
+    bashApprovals.clear();
     commitApprovals.clear();
     // Pi snapshots the active tools after shutdown when rebuilding on reload.
     if (event.reason === 'reload' && mode === 'plan' && priorTools) pi.setActiveTools(priorTools);
@@ -256,31 +259,49 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
       if (toolName === 'lsp' && (!server || !stillCurrent())) return deny('LSP requires a trusted project and an explicitly configured server.');
       const key = approvalKey(ctx.cwd, toolName, args);
       if (canSave && approvals.has(key)) return undefined;
-      const { title, preview } = previewToolCall(toolName, args);
       const sessionId = combined ? ctx.sessionManager.getSessionId() : undefined;
+      const rememberableDecision = decision.source === 'default' ||
+        (decision.source === 'boundary' && decision.reason === 'Unclassified shell command requires approval');
+      const remembered = toolName === 'bash' && rememberableDecision && sessionId && ctx.isProjectTrusted?.() && typeof args.command === 'string'
+        ? rememberedShellCommand(args.command, ctx.cwd) : undefined;
+      // Refuse aliases/symlinks for the cd form: the remembered cwd must be unambiguous.
+      const candidate = remembered && (remembered.command === args.command || resolvePermissionPath(ctx.cwd, remembered.cwd) === remembered.cwd) ? remembered : undefined;
+      const candidateRealCwd = candidate ? resolvePermissionPath(candidate.cwd, '.') : undefined;
+      const bashKey = candidate ? JSON.stringify([sessionId, candidateRealCwd, approvalKey(candidate.cwd, toolName, { ...args, command: candidate.command })]) : undefined;
+      const saved = !!bashKey && candidate?.command === args.command && bashApprovals.has(bashKey);
+      const { title, preview } = previewToolCall(toolName, args);
       const allowOnce = isCommit ? 'Yes, commit once' : 'Allow once';
-      const selected = await prompter.choose(ctx, {
+      const rememberBash = 'Remember bash command for session';
+      const selected = saved ? allowOnce : await prompter.choose(ctx, {
         title,
         preview: [{ text: decision.reason, color: 'dim' }, ...(server ? [{ text: `Server: ${server} --stdio` }] : []),
-          ...(imageModel ? [{ text: `Model: ${imageModel.provider}/${imageModel.id}` }] : []), ...preview],
+          ...(imageModel ? [{ text: `Model: ${imageModel.provider}/${imageModel.id}` }] : []), ...preview,
+          ...(candidate ? [{ text: `Remember for this session in ${candidate.cwd}: ${candidate.command}` }] : [])],
         options: [
           { value: allowOnce, label: isCommit ? allowOnce : 'Yes, allow once' },
           ...(canSave ? [{ value: 'Allow exact call for session', label: 'Yes, exact call for this session' }] : []),
+          ...(candidate ? [{ value: rememberBash, label: `Yes, don't ask again this session for: ${candidate.command}` }] : []),
           { value: 'Deny', label: 'No' },
         ],
         initial: 'Deny',
       });
-      if (selected === allowOnce || (selected === 'Allow exact call for session' && canSave)) {
+      if (selected === allowOnce || (selected === 'Allow exact call for session' && canSave) || (selected === rememberBash && candidate && bashKey)) {
         if (!stillCurrent() || !recheck() || approvalKey(ctx.cwd, toolName, args) !== key ||
             (server && !ctx.isProjectTrusted?.()) || (webFetch && !webFetchEnabled()) || (webSearch && !webSearchEnabled()) ||
-            (image && !imageEnabled()) || (mcpResource && !mcpResourceEnabled())) return deny('Permission context changed while waiting for approval.');
+            (image && !imageEnabled()) || (mcpResource && !mcpResourceEnabled()) ||
+            ((saved || selected === rememberBash) && (!ctx.isProjectTrusted?.() || ctx.sessionManager.getSessionId() !== sessionId ||
+              (candidate && resolvePermissionPath(candidate.cwd, '.') !== candidateRealCwd)))) return deny('Permission context changed while waiting for approval.');
         if (combined) {
           // The prompt authorizes only this exact tool call.
           commitApprovals.set(toolCallId, (executionCtx, executionArgs, executionTool, executionServer) =>
             executionTool === toolName && executionServer === server && executionCtx.sessionManager.getSessionId() === sessionId && stillCurrent() && recheck(executionArgs) &&
-            (!image || (executionCtx.model === imageModel && imageEnabled())) && approvalKey(executionCtx.cwd, toolName, executionArgs) === key);
+            (!image || (executionCtx.model === imageModel && imageEnabled())) &&
+            (!(saved || selected === rememberBash) || (executionCtx.isProjectTrusted?.() === true &&
+              (!candidate || resolvePermissionPath(candidate.cwd, '.') === candidateRealCwd))) &&
+            approvalKey(executionCtx.cwd, toolName, executionArgs) === key);
         }
         if (selected === 'Allow exact call for session') approvals.add(key);
+        if (selected === rememberBash && bashKey) bashApprovals.add(bashKey);
         return undefined;
       }
     } catch { return deny('Unable to identify tool call safely.'); }

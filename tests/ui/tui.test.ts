@@ -130,6 +130,26 @@ test('custom editor scopes Shift+Tab to cycling and preserves text and thinking'
   assert.equal(installPromptEditor({ ui: { getEditorComponent: () => () => editor, setEditorComponent: () => assert.fail('existing editor overwritten') } } as any, () => {}), 'alt+m');
 });
 
+test('prompt border displays current session name safely without hiding scroll indicators', () => {
+  class TestEditor extends BiPromptEditor {
+    top(width: number, hidden = 0) { return this.renderTopBorder(width, hidden); }
+  }
+  let name: string | undefined;
+  const tui = { terminal: { rows: 20 }, requestRender() {} } as any;
+  const editor = new TestEditor(tui, { borderColor: id, selectList: {} } as any, keybindings as any, () => {}, id, () => name);
+  const unnamed = editor.top(40);
+  name = 'पहला 🐝';
+  assert.match(editor.render(40)[0]!, /पहला 🐝 /u);
+  assert.equal(visibleWidth(editor.top(40)), 40);
+  name = 'new\x1b[2J\u202ename';
+  assert.match(editor.top(40), /new\\u001b\[2J\\u202ename/);
+  assert.ok(!editor.top(40).includes('\x1b'));
+  assert.doesNotMatch(editor.top(40, 3), /new/);
+  for (const width of [1, 3, 5, 6, 12, 40]) assert.ok(visibleWidth(editor.top(width)) <= width);
+  name = undefined;
+  assert.equal(editor.top(40), unnamed);
+});
+
 test('numbered permission prompt defaults to No, pages preview, and closes on Escape', async () => {
   const h = terminalDialog(), prompter = createPermissionPrompter();
   const message = ['\x1b[2J', ...Array.from({ length: 30 }, (_, i) => `step ${i + 1}`)].join('\n');

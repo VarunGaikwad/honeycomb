@@ -73,6 +73,18 @@ mkdir -p ~/.pi/agent/extensions/honeycomb
 cp -r . ~/.pi/agent/extensions/honeycomb
 ```
 
+### Bash approvals
+
+In a trusted interactive project, an eligible Bash prompt can remember an exact
+command for the current session. The command, arguments, working directory and
+shell must match; explicit ask/deny rules still apply. Approvals are in memory
+and are cleared on session, branch, or permission-mode changes and reloads.
+Only literal standalone commands and the command after a simple
+`cd /absolute/path && command` are eligible. Remembering a command from that
+chain approves the displayed chain once, not future chains. Other shell syntax
+continues to require its normal approval. A remembered command may still behave
+differently if its executable, files or environment change.
+
 Inside pi:
 
 - `/init` — analyzes the codebase and generates/updates `AGENTS.md` at the project root
@@ -101,7 +113,7 @@ Inside pi:
 - `/review` — reviews the current changes
 - `/review-diff quality|tests staged|unstaged [--json]` — a separate, tool-free review of an approved local diff
 - `/simplify` — looks for opportunities to simplify code
-- Interactive mode uses a responsive welcome panel, prompt chevron, status footer, and collapsible tool output. The detailed footer shows session usage across all recorded entries (including other branches), estimated cost, and elapsed wall time including time away. Set `ui.footerStyle` to `"compact"` in `.pi/config.json` to use the original compact footer; the default is `"detailed"`. Use **Ctrl+O** (Pi's default) to expand tool output and `/session` to see usage statistics.
+- Interactive mode uses a responsive welcome panel, prompt chevron, status footer, and collapsible tool output. A session named with Pi's `/name <name>` appears on the prompt border, or in the footer when another extension supplies the editor. The detailed footer shows session usage across all recorded entries (including other branches), estimated cost, and elapsed wall time including time away. Set `ui.footerStyle` to `"compact"` in `.pi/config.json` for a two-line footer with the model, directory and Git status, estimated cost per session and per prompt, and permission mode. The `esc to interrupt` hint appears while the agent is running. The package default is `"detailed"`. Use **Ctrl+O** (Pi's default) to expand tool output and `/session` to see usage statistics.
 - Select a bundled theme in `/settings` → **Theme**: `honeycomb-light`, `honeycomb-dark`,
   `catppuccin-mocha`, `github-dark`, `tokyo-day`, `tokyo-night`, `vercel-black`, or `vercel-light`.
   To try the Honeycomb pair and match your terminal's appearance: `pi -e ./ --theme ./themes/honeycomb-light.json --theme ./themes/honeycomb-dark.json --use-theme honeycomb-light/honeycomb-dark`.
