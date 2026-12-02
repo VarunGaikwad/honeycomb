@@ -17,14 +17,19 @@ workflow commands, and a customizable terminal UI. Launch it with `bee` or load 
 You'll need Node.js 22.19 or later, npm, and `pi` on your `PATH`.
 
 ```bash
-git clone https://github.com/VarunGaikwad/honeycomb.git
-cd honeycomb
-npm install -g .
+npm install -g @preapexis/honeycomb
 bee
 ```
 
 `bee` starts Pi with Honeycomb loaded and forwards Pi session arguments. The existing
-`--bi-*` flags keep their names for compatibility. You can also use Pi directly:
+`--bi-*` flags keep their names for compatibility. If you prefer to keep using `pi`,
+install Honeycomb through Pi instead:
+
+```bash
+pi install npm:@preapexis/honeycomb
+```
+
+To work from source, clone this repository and run these commands from the checkout:
 
 ```bash
 # Try for one session (no install needed)
