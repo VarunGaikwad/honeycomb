@@ -77,7 +77,8 @@ export function installTui(ctx: ExtensionContext, permissions?: ModeSource, foot
         if (!cachedStats || cacheKey !== key) { cachedStats = footerStats(entries); cacheKey = key; }
         const stats = cachedStats;
         if (footerStyle === 'compact') {
-          const thinking = ctx.thinkingLevel && ctx.thinkingLevel !== 'off' ? (ASCII ? ' (thinking)' : ' 💭') : '';
+          const level = ctx.thinkingLevel;
+          const thinking = level && level !== 'off' ? (ASCII ? ` (thinking: ${literal(level)})` : ` 💭 ${literal(level)}`) : '';
           const location = cwd + (branch ? ` ${literal(branch)}${dirty ? (ASCII ? ' *' : ' ●') : ''}` : '');
           const average = stats.prompts ? stats.cost / stats.prompts : 0;
           const parts = [displayModel(ctx.model) + thinking, location, `$${stats.cost.toFixed(2)} (~$${average.toFixed(2)}/prompt)`];

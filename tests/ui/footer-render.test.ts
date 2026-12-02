@@ -16,8 +16,10 @@ test('compact footer shows model, estimated costs and a run-only interrupt hint'
   try {
     const sep = ` ${glyphs.side} `;
     const badge = `${ASCII ? '||' : '⏸'} manual mode on`;
-    const model = `Haiku 4.5${ASCII ? ' (thinking)' : ' 💭'}`;
-    assert.deepEqual(footer.render(100), [[model, 'project', '$0.00 (~$0.00/prompt)'].join(sep), badge]);
+    const status = (level: string) => [`Haiku 4.5${ASCII ? ` (thinking: ${level})` : ` 💭 ${level}`}`, 'project', '$0.00 (~$0.00/prompt)'].join(sep);
+    assert.deepEqual(footer.render(100), [status('low'), badge]);
+    ctx.thinkingLevel = 'high';
+    assert.deepEqual(footer.render(100), [status('high'), badge]);
     entries.push(
       { type: 'message', message: { role: 'user' } },
       { type: 'message', message: { role: 'user' } },
