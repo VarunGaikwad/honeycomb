@@ -1,11 +1,32 @@
-import type {
-  ExtensionAPI,
-  NormalizedBuildSystemPromptOptions,
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  stripFrontmatter,
+  type ExtensionAPI,
+  type NormalizedBuildSystemPromptOptions,
+  type Skill,
 } from '@earendil-works/pi-coding-agent';
 import { BI_CONFIG } from '../config/index.ts';
 import { loadProjectConfig } from '../config/project.ts';
 import type { PermissionController } from './permission-modes/index.ts';
 import { activePathRules } from './scoped-rules.ts';
+
+const bundledBodies = new Map<string, string>();
+
+function skillInstruction(skill: Skill): string {
+  if (!skill.disableModelInvocation && (skill.name === 'saar' || skill.name === 'saral')) {
+    // A project skill can share the name. Only inline instructions from this package.
+    const bundledPath = fileURLToPath(new URL(`../../skills/${skill.name}/SKILL.md`, import.meta.url));
+    if (skill.filePath === bundledPath) {
+      if (!bundledBodies.has(bundledPath)) {
+        bundledBodies.set(bundledPath, stripFrontmatter(readFileSync(bundledPath, 'utf8')).trim());
+      }
+      const scope = skill.name === 'saar' ? 'replies' : 'coding tasks';
+      return `Apply ${skill.name} by default to ${scope}, unless the user asks otherwise:\n${bundledBodies.get(bundledPath)}`;
+    }
+  }
+  return `  - ${skill.name}: ${skill.description}`;
+}
 
 function buildBiSystemPrompt(
   options: NormalizedBuildSystemPromptOptions,
@@ -45,7 +66,7 @@ function buildBiSystemPrompt(
   }
 
   if (options.skills.length > 0) {
-    const lines = options.skills.map((skill) => `  - ${skill.name}: ${skill.description}`);
+    const lines = options.skills.map(skillInstruction);
     parts.push(`<skills>\n${lines.join('\n')}\n</skills>`);
   }
 

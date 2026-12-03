@@ -70,6 +70,8 @@ Inside pi:
 - `/plan [request]` — enter Plan mode or start a planning turn; `/plan show` displays the session note subject to read rules
 - `/security-review staged|unstaged` — explicitly approve a bounded local diff for a separate tool-free model review
 - `/help`, `/skills`, `/context [details]`, `/status` — local command discovery and session metadata
+- **Saar** keeps replies short by default; ask for more detail when you want it. This guides reply length, not the model's token limit.
+- **Saral** favors the simplest readable code that does the job and checks it with a focused test or runnable example. Neither skill needs a command; `/skill:saar <request>` and `/skill:saral <task>` still work explicitly.
 - `/stats [recent <1–10>]` — local session usage, not provider billing
 - `/memory [note-number]`, `/remember <note>` — browse project notes or append one with confirmation
 - `/rules [relative-path|clear]` — select or clear a branch-local path for scoped project instructions

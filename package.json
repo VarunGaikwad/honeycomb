@@ -1,6 +1,6 @@
 {
   "name": "@preapexis/honeycomb",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Pi coding agent extension with permission-aware tools, workflow commands, and customizable terminal themes",
   "publishConfig": {
     "access": "public",
@@ -30,6 +30,7 @@
   },
   "files": [
     "bin/",
+    "skills/",
     "src/",
     "themes/",
     "plan/tools/tool-parity.md",
@@ -38,6 +39,9 @@
   "pi": {
     "extensions": [
       "./src/index.ts"
+    ],
+    "skills": [
+      "./skills"
     ],
     "themes": [
       "./themes/*.json"

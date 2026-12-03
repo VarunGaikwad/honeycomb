@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { fileURLToPath } from 'node:url';
+import { loadSkillsFromDir, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { BI_CONFIG } from '../../src/config/index.ts';
 import { loadProjectConfig } from '../../src/config/project.ts';
 import { askQuestion } from '../../src/extension/ask-user.ts';
@@ -79,6 +80,31 @@ test('system instruction uses the core prompt from configuration', async () => {
   } }, { isProjectTrusted: () => true });
   assert.ok(result.systemPrompt.includes(BI_CONFIG.systemPrompt.core.join('\n')));
   assert.ok(result.systemPrompt.startsWith('custom prefix'));
+});
+
+test('ordinary turns apply the enabled bundled skills, not same-named project skills', async () => {
+  const { skills } = loadSkillsFromDir({
+    dir: fileURLToPath(new URL('../../skills/', import.meta.url)), source: 'package',
+  });
+  let handler: ((event: any, ctx: any) => Promise<{ systemPrompt: string }>) | undefined;
+  registerSystemInstruction({ on: (_event: string, callback: typeof handler) => { handler = callback; } } as any);
+  const prompt = async (enabled: typeof skills) => (await handler!({ prompt: 'Hello', systemPromptOptions: {
+    cwd: '/project', selectedTools: [], hiddenTools: [], contextFiles: [],
+    skills: enabled, sections: {}, appendSystemPrompt: '',
+  } }, { isProjectTrusted: () => false })).systemPrompt;
+
+  const defaults = await prompt(skills);
+  assert.match(defaults, /Apply saar by default to replies/);
+  assert.match(defaults, /# Saar\b/);
+  assert.match(defaults, /Apply saral by default to coding tasks/);
+  assert.match(defaults, /# Saral\b/);
+
+  const other = await prompt(skills.map(s => s.name === 'saar'
+    ? { ...s, filePath: '/project/skills/saar/SKILL.md', description: 'Project skill' }
+    : { ...s, disableModelInvocation: true }));
+  assert.match(other, /saar: Project skill/);
+  assert.doesNotMatch(other, /# Saar\b|# Saral\b/);
+  assert.doesNotMatch(await prompt([]), /# Saar\b|# Saral\b/);
 });
 
 test('project-specific system prompt is added only for trusted projects', async () => {
