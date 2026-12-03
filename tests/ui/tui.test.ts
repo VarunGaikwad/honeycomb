@@ -9,6 +9,7 @@ import { BiPromptEditor, installPromptEditor } from '../../src/tui/editor.ts';
 import { createWelcomeHeader, renderHeader } from '../../src/tui/header.ts';
 import { ASCII } from '../../src/tui/text.ts';
 import { createPermissionPrompter } from '../../src/tui/permission-dialog.ts';
+import { createPermissionModes } from '../../src/extension/permission-modes/index.ts';
 import { registerPermissionRules } from '../../src/tui/permission-rules.ts';
 import { toolPresentation } from '../../src/tui/tool-renderer.ts';
 
@@ -173,6 +174,52 @@ test('numbered permission prompt defaults to No, pages preview, and closes on Es
   await setImmediate();
   h.component.handleInput?.('\x1b');
   assert.equal(await dismissed, false);
+});
+
+test('tool-call dialogs select one-time approval, not a session grant', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'bi-tool-dialog-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const h = terminalDialog();
+  Object.assign(h.ctx, { cwd, isProjectTrusted: () => true, sessionManager: { getSessionId: () => 'session' } });
+  const handlers = new Map<string, Function>();
+  const controller = createPermissionModes({
+    registerShortcut() {}, on(name: string, handler: Function) { handlers.set(name, handler); },
+  } as never);
+  const gate = handlers.get('tool_call')!;
+
+  const grep = gate({ toolName: 'grep', input: { query: 'needle', '-i': true } }, h.ctx);
+  await setImmediate();
+  const preview = h.component.render(80).join('\n');
+  assert.match(preview, /Recursive search may read sensitive files/);
+  assert.match(preview, /Find text: needle \(ignore case\)/);
+  assert.match(preview, /(?:❯|>)\s+1\. Yes, allow once/);
+  h.component.handleInput?.('\x1b');
+  assert.equal((await grep)?.block, true);
+
+  const bash = { toolName: 'bash', input: { command: 'echo ok' }, toolCallId: 'bash' };
+  const allowed = gate(bash, h.ctx);
+  await setImmediate();
+  const bashPreview = h.component.render(100).join('\n');
+  assert.match(bashPreview, /(?:❯|>)\s+1\. Yes, allow once/);
+  assert.match(bashPreview, /2\. Yes, don't ask again this session/);
+  h.component.handleInput?.('\r');
+  assert.equal(await allowed, undefined);
+  assert.equal(controller.consumeCommitApproval('bash', h.ctx, bash.input, 'bash'), true);
+  assert.equal(controller.consumeCommitApproval('bash', h.ctx, bash.input, 'bash'), false);
+
+  const denied = gate({ ...bash, toolCallId: 'again' }, h.ctx);
+  await setImmediate();
+  assert.match(h.component.render(100).join('\n'), /3\. No/);
+  h.component.handleInput?.('3');
+  assert.equal((await denied)?.block, true);
+
+  const commit = { toolName: 'git_commit', input: { message: 'Example commit' }, toolCallId: 'commit' };
+  const committing = gate(commit, h.ctx);
+  await setImmediate();
+  assert.match(h.component.render(80).join('\n'), /(?:❯|>)\s+1\. Yes, commit once/);
+  h.component.handleInput?.('\r');
+  assert.equal(await committing, undefined);
+  assert.equal(controller.consumeCommitApproval('commit', h.ctx, commit.input), true);
 });
 
 test('permission dialogs serialize and abort without opening another queued confirmation', async () => {

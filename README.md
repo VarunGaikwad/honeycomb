@@ -74,7 +74,6 @@ Inside pi:
 - `/memory [note-number]`, `/remember <note>` — browse project notes or append one with confirmation
 - `/rules [relative-path|clear]` — select or clear a branch-local path for scoped project instructions
 - `/hooks [jobs on|off]` — opt in to local job completion notifications
-- `/claude-migrate` — preview where your own Claude commands and skills can be migrated
 - `/tool-search [name]` — search registered tool names and see which are active without calling them
 - `/lsp` — open the optional language server setup menu
 - `/worktree [list|create <directory-name>|leave]` — list Git checkouts, create a detached checkout, or find your way back to the main checkout
@@ -120,7 +119,6 @@ not guarantee a goal will finish within the iteration budget.
 | `/rewind` | Idle TUI only, outside Plan and No prompts. Previews the affected paths and always asks for confirmation. Supports tracked `edit`, `write`, `apply_patch`, and `notebook_edit`; a newly created file can be removed, but parent directories are left in place. Refuses changed files. Multi-file rollback is best-effort and reports incomplete restores. History is bounded and in memory; it does not survive branch changes, reload, or session switch. Shell commands, Git state, and conversation history are not rewound. |
 | `/rewind history [turn]` | List tracked turns or preview created/modified paths for one turn. Turn numbers are local to the current branch lifetime. This does not restore files, show file bodies, or navigate the conversation; use bare `/rewind` for the last operation and Pi `/tree` for conversation navigation. |
 | `/hooks [jobs on\|off]` | Local completion notifications for permitted managed jobs. Off by default and reset on branch/session changes or reload. Does not run scripts or display job output. |
-| `/claude-migrate` | Trusted idle TUI or RPC. Lists eligible `.claude/commands/*.md` → `.pi/prompts/` and `.claude/skills/*/SKILL.md` → `.agents/skills/` mappings. Names only: review and adapt your own files manually. It does not read the bodies, copy files, expand shell commands, run hooks, or grant `allowed-tools`. |
 
 The `todo` tool also supports `update`, optional `description`, `status`
 (`pending`, `in_progress`, `completed`), and `blockedBy` (existing task IDs).
@@ -387,7 +385,7 @@ in TypeScript. Use TypeScript to change how a tool works or add a new tool.
 
 Press **Shift+Tab** in bi's prompt (or **Alt+M**) to cycle Manual → Edits → Plan → Auto → Manual. The mode appears below the prompt. With the default Pi keybinding, **Alt+T** cycles thinking in bi's editor instead. If another extension already supplies an editor, bi leaves it alone and only registers Alt+M. Modes follow the session branch and take effect for the next tool call. `/reload` preserves the selected mode but clears temporary approvals. Plan startup does not change bi's project config or quiet-startup setting.
 
-Permission dialogs show what is being requested, including proposed file changes or the shell command. Use the numbered choices, or arrows and Enter; Esc cancels. PageUp/PageDown scroll long previews. A saved plan is shown before implementation can start. `/permissions` shows effective Allow, Ask, and Deny rules with their sources, the number of session approvals, and recent mode-gate denials. It does not add or modify rules.
+Permission dialogs show what is being requested, including proposed file changes, the shell command, or what `grep` will search and return. TUI tool-call approval dialogs highlight one-time approval by default: **Enter approves the call once**. Use the numbered choices or arrow keys to select a different option; Esc cancels. Separate confirmations and Plan approval keep their own defaults. PageUp/PageDown scroll long previews. A saved plan is shown before implementation can start. `/permissions` shows effective Allow, Ask, and Deny rules with their sources, the number of session approvals, and recent mode-gate denials. It does not add or modify rules.
 
 | Mode | Behavior |
 | --- | --- |

@@ -4,7 +4,9 @@ import { parseWebUrl } from '../../tools/web-fetch.ts';
 import { isMcpResourceTool } from './mcp-resources.ts';
 import { shellForTool } from '../../tools/shells.ts';
 import { imageMime } from '../../tools/image-read.ts';
+import { validGrepArgs } from '../../tools/grep.ts';
 
+const MAX_SEARCH_FIELD = 512;
 const MAX_FILE_PREVIEW = 12_000;
 const actions = new Map([
   ['read', 'Read file?'], ['edit', 'Edit file?'], ['write', 'Write file?'], ['apply_patch', 'Apply patch?'],
@@ -17,7 +19,29 @@ function previewText(value: string, color?: PreviewLine['color'], prefix = ''): 
   return { text: clipped ? `${text}\n[preview truncated]` : text, color };
 }
 
+function searchField(value: string): string {
+  if (!value) return '(empty)';
+  if (value.length <= MAX_SEARCH_FIELD) return literal(value);
+  return `${literal(value.slice(0, MAX_SEARCH_FIELD).replace(/[\uD800-\uDBFF]$/u, ''))} [preview truncated]`;
+}
+
 export function previewToolCall(toolName: string, input: Record<string, unknown>): { title: string; preview: PreviewLine[] } {
+  if (toolName === 'grep') {
+    const title = 'Search file contents?';
+    if (!validGrepArgs(input)) return { title, preview: [{ text: 'Invalid search arguments.' }] };
+    const results = input.output_mode === 'files_with_matches' ? 'matching file names only'
+      : input.output_mode === 'count' ? 'matching line counts per file' : 'matching lines';
+    const match = input.query !== undefined ? `Find text: ${searchField(input.query)}`
+      : `Regular expression: ${searchField(input.pattern!)}`;
+    return { title, preview: [
+      { text: `${match} (${input['-i'] ? 'ignore case' : 'case-sensitive'})` },
+      { text: `Search in: ${input.path === undefined || input.path === '.' ? 'current folder (.)' : searchField(input.path)}` },
+      { text: `Return to agent: ${results}` },
+      ...(input.glob === undefined ? [] : [{ text: `File filter: ${searchField(input.glob)}` }]),
+      ...(input.type === undefined ? [] : [{ text: `File type: ${searchField(input.type)}` }]),
+      ...(input.context === undefined ? [] : [{ text: `Surrounding lines on each side: ${input.context}` }]),
+    ] };
+  }
   if (['bash', 'powershell', 'background', 'terminal'].includes(toolName)) {
     if (typeof input.command === 'string') return {
       title: shellForTool(toolName) === 'powershell'

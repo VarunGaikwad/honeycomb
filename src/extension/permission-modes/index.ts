@@ -283,7 +283,7 @@ export function createPermissionModes(pi: ExtensionAPI, options: { reviewer?: Pe
           ...(candidate ? [{ value: rememberBash, label: `Yes, don't ask again this session for: ${candidate.command}` }] : []),
           { value: 'Deny', label: 'No' },
         ],
-        initial: 'Deny',
+        initial: allowOnce,
       });
       if (selected === allowOnce || (selected === 'Allow exact call for session' && canSave) || (selected === rememberBash && candidate && bashKey)) {
         if (!stillCurrent() || !recheck() || approvalKey(ctx.cwd, toolName, args) !== key ||

@@ -22,7 +22,6 @@ import { registerWorkingFeedback } from './tui/working-feedback.ts';
 import { createPermissionModes } from './extension/permission-modes/index.ts';
 import { registerScopedRulesCommand } from './extension/scoped-rules.ts';
 import { registerMemoryCommands } from './commands/memory.ts';
-import { registerClaudeMigrationPreview } from './commands/claude-migrate.ts';
 import { registerHooksCommand } from './commands/hooks.ts';
 import { registerStatsCommand } from './commands/stats.ts';
 
@@ -38,7 +37,6 @@ export default function (pi: ExtensionAPI) {
   registerBtwCommand(pi, permissionModes);
   registerDiffCommand(pi, permissionModes);
   registerDiscoveryCommands(pi, permissionModes);
-  registerClaudeMigrationPreview(pi, permissionModes);
   registerHooksCommand(pi, permissionModes, processManager);
   registerStatsCommand(pi, permissionModes);
   registerDoctorCommand(pi, permissionModes);

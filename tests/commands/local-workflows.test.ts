@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { registerClaudeMigrationPreview } from '../../src/commands/claude-migrate.ts';
 import { registerDiscoveryCommands } from '../../src/commands/discovery.ts';
 import { registerHooksCommand } from '../../src/commands/hooks.ts';
 import { registerStatsCommand } from '../../src/commands/stats.ts';
@@ -42,25 +41,6 @@ test('/context details lists permitted instruction paths without disclosing bodi
   assert.match(f.notices[0]!, /AGENTS\.md/);
   assert.match(f.notices[0]!, /not the exact context/);
   assert.doesNotMatch(f.notices[0]!, /sentinel|private\.md|other\.md|\.env\.rules/);
-});
-
-test('/claude-migrate previews allowed file mappings and never imports instructions or hooks', async t => {
-  const f = await fixture(t);
-  registerClaudeMigrationPreview(f.pi, { mode: 'acceptEdits' } as never);
-  await mkdir(join(f.cwd, '.claude', 'commands'), { recursive: true });
-  await mkdir(join(f.cwd, '.claude', 'skills', 'demo'), { recursive: true });
-  await writeFile(join(f.cwd, '.claude', 'commands', 'example.md'), 'SECRET command body');
-  await writeFile(join(f.cwd, '.claude', 'commands', 'no.md'), 'denied');
-  await writeFile(join(f.cwd, '.claude', 'skills', 'demo', 'SKILL.md'), 'SECRET skill body');
-  await writeFile(join(f.cwd, '.claude', 'settings.json'), 'no import');
-  await symlink(join(f.cwd, '.claude', 'skills', 'demo'), join(f.cwd, '.claude', 'skills', 'linked'), 'junction');
-  await writeFile(f.rules, '{"deny":["read:*no.md"]}');
-  await f.run('claude-migrate', '');
-  assert.match(f.panels[0]!, /\.claude\/commands\/example\.md → \.pi\/prompts\/example\.md/);
-  assert.match(f.panels[0]!, /\.claude\/skills\/demo\/SKILL\.md → \.agents\/skills\/demo\/SKILL\.md/);
-  assert.doesNotMatch(f.panels[0]!, /SECRET|no\.md|settings\.json|linked/);
-  assert.equal(await readFile(join(f.cwd, '.claude', 'settings.json'), 'utf8'), 'no import');
-  await assert.rejects(readFile(join(f.cwd, '.pi', 'prompts', 'example.md')), { code: 'ENOENT' });
 });
 
 test('job notification hook is opt-in, respects job policy and clears when leaving a branch', async t => {
