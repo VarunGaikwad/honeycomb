@@ -11,17 +11,22 @@ import { loadProjectConfig } from '../config/project.ts';
 import type { PermissionController } from './permission-modes/index.ts';
 import { activePathRules } from './scoped-rules.ts';
 
+const bundledScopes = new Map([
+  ['saar', 'replies'],
+  ['saral', 'coding tasks'],
+  ['sawal', 'unclear requests'],
+]);
 const bundledBodies = new Map<string, string>();
 
 function skillInstruction(skill: Skill): string {
-  if (!skill.disableModelInvocation && (skill.name === 'saar' || skill.name === 'saral')) {
+  const scope = bundledScopes.get(skill.name);
+  if (!skill.disableModelInvocation && scope) {
     // A project skill can share the name. Only inline instructions from this package.
     const bundledPath = fileURLToPath(new URL(`../../skills/${skill.name}/SKILL.md`, import.meta.url));
     if (skill.filePath === bundledPath) {
       if (!bundledBodies.has(bundledPath)) {
         bundledBodies.set(bundledPath, stripFrontmatter(readFileSync(bundledPath, 'utf8')).trim());
       }
-      const scope = skill.name === 'saar' ? 'replies' : 'coding tasks';
       return `Apply ${skill.name} by default to ${scope}, unless the user asks otherwise:\n${bundledBodies.get(bundledPath)}`;
     }
   }

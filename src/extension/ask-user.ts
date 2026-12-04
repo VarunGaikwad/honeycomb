@@ -31,13 +31,16 @@ export async function askQuestion(
   }
 
   while (true) {
+    const rows = new Map(question.options.map((option) => [
+      `${selected.includes(option.label) ? '[x]' : '[ ]'} ${optionLabel(option)}`, option.label,
+    ]));
     const choice = await ctx.ui.select(
       `${question.header}: ${question.question}\nSelected: ${selected.join(', ') || 'none'}`,
-      [...byDisplay.keys(), customLabel, doneLabel],
+      [...rows.keys(), `${customText ? '[x]' : '[ ]'} ${customLabel}`, doneLabel],
     );
     if (choice === undefined) return undefined;
     if (choice === doneLabel) break;
-    const label = byDisplay.get(choice);
+    const label = rows.get(choice);
     if (label !== undefined) {
       const index = selected.indexOf(label);
       if (index >= 0) selected.splice(index, 1);

@@ -1,6 +1,6 @@
 {
   "name": "@preapexis/honeycomb",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Pi coding agent extension with permission-aware tools, workflow commands, and customizable terminal themes",
   "publishConfig": {
     "access": "public",

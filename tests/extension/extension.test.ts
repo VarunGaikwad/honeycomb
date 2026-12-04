@@ -42,13 +42,24 @@ test('askQuestion returns a selected structured option', async () => {
 
 test('askQuestion collects custom text and selections in multi-select mode', async () => {
   const choices = [
-    'Mammal (recommended) — Warm-blooded',
-    'Type a custom answer…',
+    '[ ] Bird — Has feathers',
+    '[x] Bird — Has feathers',
+    '[ ] Mammal (recommended) — Warm-blooded',
+    '[ ] Type a custom answer…',
     'Done selecting',
   ];
   const ctx = {
     ui: {
-      select: async () => choices.shift(),
+      select: async (_title: string, rows: string[]) => {
+        const choice = choices.shift()!;
+        assert.ok(rows.includes(choice));
+        if (choice === 'Done selecting') {
+          assert.ok(rows.includes('[ ] Bird — Has feathers'));
+          assert.ok(rows.includes('[x] Mammal (recommended) — Warm-blooded'));
+          assert.ok(rows.includes('[x] Type a custom answer…'));
+        }
+        return choice;
+      },
       input: async () => 'Reptile',
     },
   } as unknown as ExtensionContext;
@@ -98,13 +109,18 @@ test('ordinary turns apply the enabled bundled skills, not same-named project sk
   assert.match(defaults, /# Saar\b/);
   assert.match(defaults, /Apply saral by default to coding tasks/);
   assert.match(defaults, /# Saral\b/);
+  assert.match(defaults, /Apply sawal by default to unclear requests/);
+  assert.match(defaults, /# Sawal\b/);
 
-  const other = await prompt(skills.map(s => s.name === 'saar'
-    ? { ...s, filePath: '/project/skills/saar/SKILL.md', description: 'Project skill' }
-    : { ...s, disableModelInvocation: true }));
+  const titles = /# (?:Saar|Saral|Sawal)\b/;
+  const other = await prompt(skills.map(s => ({
+    ...s, filePath: `/project/skills/${s.name}/SKILL.md`, description: 'Project skill',
+  })));
   assert.match(other, /saar: Project skill/);
-  assert.doesNotMatch(other, /# Saar\b|# Saral\b/);
-  assert.doesNotMatch(await prompt([]), /# Saar\b|# Saral\b/);
+  assert.match(other, /sawal: Project skill/);
+  assert.doesNotMatch(other, titles);
+  assert.doesNotMatch(await prompt(skills.map(s => ({ ...s, disableModelInvocation: true }))), titles);
+  assert.doesNotMatch(await prompt([]), titles);
 });
 
 test('project-specific system prompt is added only for trusted projects', async () => {
