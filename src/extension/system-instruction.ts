@@ -9,7 +9,9 @@ import {
 import { BI_CONFIG } from '../config/index.ts';
 import { loadProjectConfig } from '../config/project.ts';
 import type { PermissionController } from './permission-modes/index.ts';
+import { SKIP_APPROVALS_MODE } from './permission-modes/policy.ts';
 import { activePathRules } from './scoped-rules.ts';
+import type { DelegationRequests } from './subagents/request.ts';
 
 const bundledScopes = new Map([
   ['saar', 'replies'],
@@ -88,13 +90,20 @@ function buildBiSystemPrompt(
   return parts.join('\n\n');
 }
 
-export function registerSystemInstruction(pi: ExtensionAPI, permissionModes?: PermissionController) {
+export function registerSystemInstruction(pi: ExtensionAPI, permissionModes?: PermissionController, delegation?: DelegationRequests) {
   pi.on('before_agent_start', async (event, ctx) => {
     // Project config is repository content. Only inject its prompt when Pi marks
     // the current project as trusted; the core bi prompt always stays in place.
     const configured = ctx.isProjectTrusted() ? (await loadProjectConfig(event.systemPromptOptions.cwd)).systemPrompt : undefined;
     const scoped = activePathRules(ctx, permissionModes?.mode ?? 'default', configured?.pathRules);
-    const instruction = permissionModes ? `\n\nCurrent permission mode: ${permissionModes.label}. ${permissionModes.mode === 'plan' ? 'Investigate without changing project files. Use plan_note for the current session plan; implementation requires explicit approval.' : 'Tool calls are subject to the current permission gate and existing tool safety checks.'}` : '';
-    return { systemPrompt: buildBiSystemPrompt(event.systemPromptOptions, configured?.additional, scoped) + instruction };
+    const routing = delegation?.instruction(event, ctx);
+    const mode = permissionModes?.mode;
+    const guidance = mode === 'plan'
+      ? 'Investigate without changing project files. Use plan_note for the current session plan; implementation requires explicit approval.'
+      : mode === SKIP_APPROVALS_MODE
+        ? 'The launch flag grants approval for eligible local tool calls. Hard blocks and actions requiring separate consent still apply; do not work around them.'
+        : 'Tool calls are subject to the current permission gate and existing tool safety checks.';
+    const instruction = permissionModes ? `\n\nCurrent permission mode: ${permissionModes.label}. ${guidance}` : '';
+    return { systemPrompt: buildBiSystemPrompt(event.systemPromptOptions, configured?.additional, scoped) + instruction + (routing ? `\n\n${routing}` : '') };
   });
 }

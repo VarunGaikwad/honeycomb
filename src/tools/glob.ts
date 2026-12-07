@@ -36,6 +36,7 @@ export function createGlobTool(): Tool<Args> {
       Object.keys(args).every(key => key === 'pattern' || key === 'path') && validPattern((args as Args).pattern) &&
       ((args as Args).path === undefined || (typeof (args as Args).path === 'string' && !!(args as Args).path)),
     async execute(args, ctx) {
+      if (ctx.delegatedAccess && !ctx.delegatedAccess()) return { success: false, error: 'Delegated glob is not permitted' };
       const pattern = args.pattern as string;
       const lexicalWorkspace = path.resolve(ctx.workingDirectory);
       const requested = path.resolve(lexicalWorkspace, args.path as string ?? '.');
@@ -75,7 +76,11 @@ export function createGlobTool(): Tool<Args> {
         }
       }
       const output = matches.sort().map(name => literal(name)).join('\n');
-      return { success: true, output: limited ? `${output}${output ? '\n' : ''}... Glob reached its scan or match limit.` : output };
+      if (ctx.delegatedAccess && !ctx.delegatedAccess()) return { success: false, error: 'Delegated glob is not permitted' };
+      return {
+        success: true, output: limited ? `${output}${output ? '\n' : ''}... Glob reached its scan or match limit.` : output,
+        ...(ctx.delegatedAccess ? { metadata: { paths: matches, limited } } : {}),
+      };
     },
   };
 }

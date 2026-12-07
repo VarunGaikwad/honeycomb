@@ -24,15 +24,18 @@ import { registerScopedRulesCommand } from './extension/scoped-rules.ts';
 import { registerMemoryCommands } from './commands/memory.ts';
 import { registerHooksCommand } from './commands/hooks.ts';
 import { registerStatsCommand } from './commands/stats.ts';
+import { createDelegationRequests, type DelegationRequests } from './extension/subagents/request.ts';
 
 // Pi extension entry point.
 // Loaded via the "pi.extensions" manifest in package.json.
 // Test with: pi -e ./
 export default function (pi: ExtensionAPI) {
-  const permissionModes = createPermissionModes(pi);
-  const { processManager, hasMemory } = registerTools(pi, permissionModes);
+  let delegation: DelegationRequests | undefined;
+  const permissionModes = createPermissionModes(pi, { authorizeSubagent: ctx => !!delegation?.current(ctx) });
+  delegation = createDelegationRequests(pi, permissionModes);
+  const { processManager, hasMemory, hasSubagent } = registerTools(pi, permissionModes, delegation);
   if (hasMemory) registerMemoryCommands(pi, permissionModes);
-  registerSystemInstruction(pi, permissionModes);
+  registerSystemInstruction(pi, permissionModes, hasSubagent ? delegation : undefined);
   registerScopedRulesCommand(pi, permissionModes);
   registerBtwCommand(pi, permissionModes);
   registerDiffCommand(pi, permissionModes);

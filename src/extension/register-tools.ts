@@ -7,7 +7,7 @@ import { nodeCommandPreview } from '../tools/execution.ts';
 import { availableShellTool, shellForTool } from '../tools/shells.ts';
 import type { AskResult, DispatchResult, ToolContext } from '../types/index.ts';
 import type { PermissionController } from './permission-modes/index.ts';
-import { decidePermission } from './permission-modes/policy.ts';
+import { decidePermission, SKIP_APPROVALS_MODE } from './permission-modes/policy.ts';
 import { loadPermissionRules } from './permission-modes/rules.ts';
 import { createPermissionPrompter } from '../tui/permission-dialog.ts';
 import { literal } from '../tui/text.ts';
@@ -19,12 +19,15 @@ import { getTavilyKey, WEB_SEARCH_FLAG, webSearchSetupTip } from '../tools/web-s
 import { clearLspSelection, registerLspMenu, selectedLspServer } from './lsp-menu.ts';
 import { imageMime } from '../tools/image-read.ts';
 import { showRewindHistory } from '../commands/rewind-history.ts';
+import { createSubagentRunner } from './subagents/runner.ts';
+import type { DelegationRequests } from './subagents/request.ts';
 
 const readOutputSchema = Type.Union([Type.String(), Type.Object({
   type: Type.Literal('image'), data: Type.String(), mimeType: Type.String(), note: Type.String(),
 })]);
 
-export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionController) {
+export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionController, requests?: DelegationRequests) {
+  const subagents = permissionModes && requests ? createSubagentRunner(pi, permissionModes, requests) : undefined;
   // Pi supplies the UI context only while executing a tool. Keep the callback
   // injected at registration and bind the current context immediately before dispatch.
   let activeContext: ExtensionContext | undefined;
@@ -145,7 +148,7 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
       label: `🔧 ${tool.name}`,
       description: tool.description,
       ...(['lsp', 'web_fetch', 'web_search'].includes(tool.name) ? { defaultActive: false, executionMode: 'sequential' as const } : {}),
-      ...(tool.name === 'subagent' ? { defaultActive: false } : {}),
+      ...(tool.name === 'subagent' ? { defaultActive: !!subagents, exposure: 'model-only' as const, executionMode: 'sequential' as const } : {}),
       ...(tool.promptSnippet ? { promptSnippet: tool.promptSnippet } : {}),
       ...(tool.promptGuidelines ? { promptGuidelines: tool.promptGuidelines } : {}),
       parameters: Type.Unsafe(tool.parameters as never),
@@ -158,6 +161,8 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
           'todo', 'memory', 'write', 'edit', 'apply_patch', 'undo', 'notebook_edit', 'lsp', 'web_fetch', 'web_search'].includes(tool.name)
           ? sessionLifetime.signal : undefined;
         const signal = lifetime && callSignal ? AbortSignal.any([callSignal, lifetime]) : lifetime ?? callSignal;
+        const denial = permissionModes?.launchToolDenial?.(ctx, tool.name, params);
+        if (denial) return { content: [{ type: 'text' as const, text: denial }], details: { success: false }, isError: true };
         activeContext = ctx;
         let sessionId: string;
         try {
@@ -170,13 +175,13 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
             isError: true,
           };
         }
+        const callMode = permissionModes?.mode;
         const confirm = async (title: string, text: string) => {
           const mode = permissionModes?.mode;
-          if (!ctx.hasUI || mode === 'dontAsk') return false;
+          if (!ctx.hasUI || mode === 'dontAsk' || mode === SKIP_APPROVALS_MODE || callMode === SKIP_APPROVALS_MODE) return false;
           return await prompter.confirm(ctx, title, text, signal) && permissionModes?.mode === mode;
         };
         const notebookEpoch = undoEpoch;
-        const callMode = permissionModes?.mode;
         const imageModel = attachImage ? ctx.model : undefined;
         const imageApprovalCurrent = () => {
           if (!callMode || callMode !== permissionModes?.mode || signal?.aborted || !ctx.hasUI ||
@@ -184,9 +189,12 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
           const config = loadPermissionRules(ctx.cwd, () => {});
           return !config.invalid && decidePermission(callMode, 'read', params, ctx.cwd, config.rules).action === 'ask';
         };
+        const args = params as Record<string, unknown>;
         const context: ToolContext = {
           sessionId,
           workingDirectory: ctx.cwd,
+          ...subagents?.nestedContext(toolCallId, tool.name, args),
+          ...(tool.name === 'subagent' && subagents ? { delegateAgent: () => subagents.delegate(toolCallId, args, ctx, signal) } : {}),
           ...(attachImage ? {
             authorizeImage: () => imageApprovalCurrent() && permissionModes?.consumeCommitApproval(toolCallId, ctx, params as Record<string, unknown>, tool.name) === true,
             imageApprovalCurrent,
@@ -267,6 +275,7 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
             undoTurn,
             checkNotebookEdit: () => {
               if (!callMode || notebookEpoch !== undoEpoch || permissionModes?.mode !== callMode) return false;
+              if (callMode === SKIP_APPROVALS_MODE) return !permissionModes.launchToolDenial(ctx, tool.name, params);
               const config = loadPermissionRules(ctx.cwd, () => {});
               return !config.invalid && decidePermission(callMode, tool.name, params, ctx.cwd, config.rules).action === 'ask';
             },
@@ -289,7 +298,7 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
       },
     });
   }
-  return { processManager: registry.has('process') ? processManager : undefined, hasMemory: registry.has('memory') };
+  return { processManager: registry.has('process') ? processManager : undefined, hasMemory: registry.has('memory'), hasSubagent: !!subagents && registry.has('subagent') };
 }
 
 function actualSessionId(ctx: ExtensionContext): string {

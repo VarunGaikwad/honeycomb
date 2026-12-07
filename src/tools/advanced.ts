@@ -55,11 +55,12 @@ export function createAdvancedTools(): Tool<Args>[] {
       await writeJson(checkedStatePath(dir, `${checkpoint.id}.json`), checkpoint);
       return { success: true, output: checkpoint.id, metadata: { fileCount: files.length } };
     }),
-    makeTool('subagent', 'Delegate a task to a host-provided specialized agent', {
-      task: 'string',
+    makeTool('subagent', 'Delegate a focused task to an isolated read-only agent when the current user request explicitly authorizes it. Pass agent to select a named profile.', {
+      task: 'string', agent: 'string?',
     }, async (a, c) => {
       if (!c.delegateAgent) return { success: false, error: 'Agent delegation is unavailable in this context' };
-      return { success: true, output: await c.delegateAgent(a.task as string) };
+      const result = await c.delegateAgent(a.task as string, a.agent as string | undefined);
+      return typeof result === 'string' ? { success: true, output: result } : result;
     }),
   ];
 }

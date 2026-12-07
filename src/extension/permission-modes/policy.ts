@@ -14,6 +14,7 @@ import { imageMime } from '../../tools/image-read.ts';
 
 export type Decision = { action: 'allow' | 'ask' | 'deny'; reason: string; source?: 'rule' | 'default' | 'boundary' };
 export interface PermissionRules { allow?: string[]; ask?: string[]; deny?: string[] }
+export const SKIP_APPROVALS_MODE = 'skipApprovals';
 const result = (action: Decision['action'], reason: string, source: Decision['source'] = 'boundary'): Decision => ({ action, reason, source });
 
 /** Directory operations can affect protected descendants even when the parent is ordinary. */
@@ -99,13 +100,13 @@ function matchesWriteAllow(cwd: string, tool: string, target: string, rules: str
 }
 
 /** Mode gate only: the tool's own validation and authorization still run. */
-export function decidePermission(mode: string, toolName: string, input: unknown, cwd: string, rules: PermissionRules = {}): Decision {
+export function decidePermission(mode: string, toolName: string, input: unknown, cwd: string, rules: PermissionRules = {}, authorizedSubagent = false): Decision {
   if (!input || typeof input !== 'object' || Array.isArray(input) || typeof cwd !== 'string' || !cwd)
     return result('deny', 'Invalid tool arguments or working directory');
   const args = input as Record<string, unknown>;
   if (isMcpResourceTool(toolName)) {
     if (!validMcpResourceArgs(toolName, args)) return result('deny', 'MCP resource calls require a server and valid resource arguments');
-    if (mode === 'plan' || mode === 'dontAsk') return result('deny', 'This mode blocks MCP resource calls');
+    if (mode === 'plan' || mode === 'dontAsk' || mode === SKIP_APPROVALS_MODE) return result('deny', 'This mode blocks MCP resource calls');
     if (rules.deny?.some(rule => matchesRule(toolName, args, rule, cwd))) return result('deny', 'Denied by permission rule', 'rule');
     return result('ask', 'MCP resources require one-time approval');
   }
@@ -208,7 +209,36 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
     matchesRule(toolName, readPath === undefined ? args : { ...args, path: readPath }, rule, cwd) ||
     (!!backend && backend !== toolName && typeof args.command === 'string' && matchesRule(backend, args, rule, cwd))) ?? false;
   if (matches(rules.deny)) return result('deny', 'Denied by permission rule', 'rule');
+  if (mode === SKIP_APPROVALS_MODE) {
+    if (matches(rules.ask)) return result('deny', 'Requires approval by permission rule; launch consent does not override it', 'rule');
+    if (sensitive || outside) return result('deny', 'Sensitive or outside path requires separate approval');
+    if (toolName === 'git_add') {
+      const paths = args.paths;
+      if (!Array.isArray(paths) || !paths.length) return result('deny', 'Staging requires explicit paths');
+      for (const target of paths) {
+        if (typeof target !== 'string' || target.startsWith(':') || /[*?\[\]\\]/.test(target)) return result('deny', 'Staging without a prompt requires literal paths');
+        const failure = check(target, true, true);
+        if (failure) return failure;
+        try {
+          if (containsProtectedDescendant(cwd, target)) return result('deny', 'Staging path contains protected paths');
+        } catch { return result('deny', 'Unable to classify staging path safely'); }
+      }
+    }
+    const posixCommand = backend === 'bash' && typeof args.command === 'string' && args.command.trim() && !args.command.includes('\0');
+    if (posixCommand || listBranches || (!image && ['read', 'ls', 'find', 'glob', 'git_status', 'git_diff', 'git_log', 'git_add', 'git_commit',
+          'write', 'edit', 'apply_patch', 'mkdir', 'copy', 'move', 'delete', 'notebook_edit',
+          'process', 'kill', 'todo', 'goal_report', 'plan', 'ask_user'].includes(toolName))) {
+      return result('allow', 'Allowed by launch consent', 'default');
+    }
+    return result('deny', 'Tool is not eligible for launch consent');
+  }
   if (image) return mode === 'dontAsk' ? result('deny', 'No prompts mode blocks image attachments') : result('ask', 'Attaching an image requires one-time approval');
+  if (toolName === 'subagent' && authorizedSubagent) {
+    if (mode === 'dontAsk') return result('deny', 'No prompts mode blocks delegation');
+    if (matches(rules.ask)) return result('ask', 'Requires approval by permission rule', 'rule');
+    // Honeycomb's subagent handler still requires a grant tied to the delivered request.
+    return result('allow', 'Request-scoped delegation');
+  }
   if (toolName === 'web_search') return mode === 'dontAsk'
     ? result('deny', 'No prompts mode blocks web search')
     : result('ask', 'Tavily web search requires one-time approval');

@@ -43,6 +43,44 @@ mkdir -p ~/.pi/agent/extensions/honeycomb
 cp -r . ~/.pi/agent/extensions/honeycomb
 ```
 
+### Read-only subagents
+
+Ask `Use a subagent to review src/cart.ts for bugs.` or, for a specific profile,
+`Use the reviewer subagent to check src/cart.ts.` The main agent otherwise works
+on its own. Submit the request when Pi is idle in a trusted workspace, outside
+Plan and No prompts modes. Queued, quoted, negated, slash-template, and
+extension-injected requests do not authorize delegation.
+
+To define a profile, create `.pi/agents/reviewer.md`:
+
+```markdown
+---
+name: reviewer
+description: Finds correctness bugs and missing tests.
+tools: [read]
+model: inherit
+---
+Review the assigned files. Cite file and line numbers and explain each finding.
+```
+
+Use `read` for workspace text, `glob` for permitted filenames, or `[]` for no
+tools. Omitted `tools` defaults to `[read]`. Omit `model` or use `inherit` for the
+main agent's model; `provider/model-id` must be available in Pi and in the session's
+model scope. A different provider or endpoint needs explicit consent before it
+receives the task, role, or workspace text. Provider retention policies apply.
+Profiles are reloaded per request without a restart; no files are generated.
+Ignored Markdown files work locally, and teams can opt to track just those profiles.
+If no profiles are available, a generic request uses a bundled reader. An unknown
+named profile never falls back to another agent.
+
+Children get only the assigned task, their role, and permitted tool results—not
+the main transcript. They cannot edit, run commands or tests, attach images, or
+call another agent. The main agent verifies findings and makes any edits or runs
+tests through normal approvals. Existing rules still apply: restricted files
+and profiles that would prompt for access are not sent to children. Only one
+child runs at a time; several can run in one request within the shared time and
+token budget. Escape cancels delegation and discards late results.
+
 ### Bash approvals
 
 In a trusted interactive project, an eligible Bash prompt can remember an exact
@@ -400,6 +438,30 @@ Permission dialogs show what is being requested, including proposed file changes
 | Bypass (`bypassPermissions`) | Skips routine mode prompts for eligible calls, after interactive confirmation at launch with `--permission-mode bypassPermissions`. |
 
 The last two modes are not in the shortcut cycle. Bypass cannot be restored from a transcript without the launch flag and confirmation. An approval can be granted once or, for eligible file calls, for those exact arguments and resolved paths during the session. Honeycomb rejects hard policy blocks before its own approval dialog: workspace file tools cannot open paths outside the workspace, including through symlinks, and protected shell redirects (including `2>/dev/null`) stay blocked. An approval from Pi or another layer cannot override these restrictions. Eligible sensitive or outside-path calls still require fresh confirmation. Deny rules take precedence over Ask and Allow; none can override a hard boundary.
+
+### Skip eligible local approvals
+
+Run `bee --dangerously-skip-permissions` (or `pi -e ./ --dangerously-skip-permissions`
+from this checkout) in a project Pi already trusts. Don't combine it with
+`--permission-mode`. The flag itself is consent: there is no second launch
+confirmation. It works in interactive and non-interactive sessions when Pi can
+verify trust. It cannot be enabled from config, saved session entries, or the
+mode shortcut. The footer, `/status`, and `/permissions` show
+`Dangerous: skip approvals` while active.
+
+Unlike Bypass, this also skips the tools' own confirmations for eligible local
+calls: ordinary workspace edits and deletes, POSIX commands such as project test
+scripts, and Git staging by explicit path and commits. Unlike No prompts, it
+runs those calls instead of declining them. Explicit Ask and Deny rules,
+protected paths, and recognized shell hard blocks still apply. Tools outside the
+local allowlist (such as recursive `grep`, web and MCP calls, image attachments,
+LSP, delegation, PowerShell, and terminal input) are declined rather than
+prompting. This flag does not change task clarification, user-initiated slash
+command dialogs, or Pi/OS authentication.
+
+This is not a sandbox and does not grant additional OS privileges. Commands,
+test scripts, and Git hooks can act with your user's full permissions. Use this
+flag only with code you trust, preferably in an isolated environment.
 
 Optional trusted user settings live in `~/.pi/agent/permission-modes.json`. For example:
 

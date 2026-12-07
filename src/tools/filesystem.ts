@@ -7,6 +7,7 @@ import { createGlobTool } from './glob.ts';
 import { createGrepTool } from './grep.ts';
 import { createNotebookTool } from './notebook.ts';
 import { imageMime, readImage } from './image-read.ts';
+import { readWorkspaceText } from './workspace-text.ts';
 import { BI_CONFIG } from '../config/index.ts';
 import { CONFIG_LIMITS } from '../config/limits.ts';
 import type { Args, Tool, ToolContext } from '../types/index.ts';
@@ -65,13 +66,21 @@ export function createFileSystemTools(options: {
       const requested = stringArg(a, 'path');
       const file = await resolvePath(c, requested);
       if (imageMime(requested)) {
+        if (c.delegatedAccess) return { success: false, error: 'Delegated reads accept text only' };
         if (a.offset !== undefined || a.limit !== undefined) return { success: false, error: 'Omit offset and limit when reading images' };
         return readImage(requested, file, c);
       }
-      const bytes = await fs.readFile(file);
-      const stat = await fs.stat(file);
-      const sessionSnapshots = snapshotsForSession(snapshots, c);
-      const text = bytes.toString('utf8');
+      let text: string;
+      let before: FileSnapshot | undefined;
+      if (c.delegatedAccess) {
+        const root = await fs.realpath(c.workingDirectory);
+        if (path.resolve(root, requested) !== file) return { success: false, error: 'Delegated read requires an unlinked workspace path' };
+        text = readWorkspaceText(root, file, 256 * 1024, c.delegatedAccess);
+      } else {
+        const bytes = await fs.readFile(file);
+        before = snapshot(await fs.stat(file), bytes);
+        text = bytes.toString('utf8');
+      }
       const lines = splitReadLines(text);
       const start = offset - 1;
       if (start >= lines.length && (lines.length > 0 || a.offset !== undefined)) {
@@ -84,7 +93,7 @@ export function createFileSystemTools(options: {
         const separator = output.endsWith('\n') || output.endsWith('\r') ? '\n' : '\n\n';
         output += `${separator}Showing lines ${offset}-${end} of ${lines.length}...`;
       }
-      sessionSnapshots.set(file, snapshot(stat, bytes));
+      if (before) snapshotsForSession(snapshots, c).set(file, before);
       return { success: true, output };
     }),
     tool('write', 'Create or overwrite a UTF-8 text file', { path: 'string', content: 'string' }, async (a, c) => {

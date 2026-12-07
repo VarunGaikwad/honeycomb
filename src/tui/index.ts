@@ -15,6 +15,7 @@ const badges = {
   auto: ['auto mode on', 'warning', '⏵⏵'],
   dontAsk: ['no prompts', 'warning', '⏵⏵'],
   bypassPermissions: ['bypass permissions on', 'error', '⏵⏵'],
+  skipApprovals: ['dangerous: skip approvals', 'error', '⏵⏵'],
 } as const satisfies Record<PermissionMode, readonly [string, string, string]>;
 
 type ModeSource = Pick<PermissionController, 'mode' | 'label' | 'cycle' | 'subscribe'>;
