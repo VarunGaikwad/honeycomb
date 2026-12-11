@@ -1,5 +1,7 @@
 export { registerBtwCommand } from './btw.ts';
+export { registerCouncilCommand } from './council.ts';
 export { registerDiffCommand } from './diff.ts';
+export { registerOrchestratorCommand } from './orchestrator.ts';
 export { registerDiscoveryCommands } from './discovery.ts';
 export { registerDoctorCommand } from './doctor.ts';
 export { registerGoalCommand } from './goal/index.ts';

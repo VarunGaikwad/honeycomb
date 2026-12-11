@@ -123,6 +123,8 @@ Inside pi:
 - `/review` — reviews the current changes
 - `/review-diff quality|tests staged|unstaged [--json]` — a separate, tool-free review of an approved local diff
 - `/simplify` — looks for opportunities to simplify code
+- `/council [task]` — runs the independent council agents (architect, critic, jester, pragmatist) in parallel via the `subagent` tool
+- `/orchestrator [task]` — runs planner → implementer → tester in sequence via the `subagent` tool
 - Interactive mode uses a responsive welcome panel, prompt chevron, status footer, and collapsible tool output. A session named with Pi's `/name <name>` appears on the prompt border, or in the footer when another extension supplies the editor. The detailed footer shows session usage across all recorded entries (including other branches), estimated cost, and elapsed wall time including time away. Set `ui.footerStyle` to `"compact"` in `.pi/config.json` for a two-line footer with the model, directory and Git status, estimated cost per session and per prompt, and permission mode. The `esc to interrupt` hint appears while the agent is running. The package default is `"detailed"`. Use **Ctrl+O** (Pi's default) to expand tool output and `/session` to see usage statistics.
 - Select a bundled theme in `/settings` → **Theme**: `honeycomb-light`, `honeycomb-dark`,
   `catppuccin-mocha`, `github-dark`, `tokyo-day`, `tokyo-night`, `vercel-black`, or `vercel-light`.
@@ -386,6 +388,33 @@ all tool groups are enabled by default:
 | `ui.tagline`, `gettingStartedTitle`, `gettingStarted` | Welcome/header copy |
 | `ui.commands`, `ui.keys`, `commandsTitle`, `keysTitle` | Header commands, key hints, and their headings |
 | `systemPrompt.core` | Honeycomb's identity and workflow instructions (each array item is one prompt line) |
+
+### Bundled subagents
+
+Ask the main agent to use a subagent, then name any Markdown profile in `src/agents/` (for example `implementer`, `planner`, `reviewer`, or `tester`). Profiles are discovered at runtime and each runs in an isolated Pi session with its own role prompt and tool allowlist. Pass independent work through `tasks`; up to four run concurrently (32 per call).
+
+Profiles declare a provider-neutral model tier: `fast` for exploration and research, `balanced` for planning and review, and `strong` for implementation, debugging, and testing. On the first session start, Honeycomb creates the `honeycomb.subagentModels` block in Pi's user-level `~/.pi/agent/settings.json` and points every tier at Pi's active model, so the file is ready to edit without any setup. Existing mappings are never overwritten, and missing tiers are filled in with the active model.
+
+Map those tiers to any models you have configured in Pi's user-level `~/.pi/agent/settings.json` (or a trusted project's `.pi/settings.json`):
+
+```json
+{
+  "honeycomb": {
+    "subagentModels": {
+      "fast": "minimax/MiniMax-M3",
+      "balanced": "anthropic/claude-sonnet-4-5",
+      "strong": "anthropic/claude-opus-5-5"
+    },
+    "subagentModelOverrides": {
+      "tester": "anthropic/claude-opus-5-5"
+    }
+  }
+}
+```
+
+Model IDs use the exact `provider/model` form. Resolution prefers an agent-specific override, then the profile's tier, then the current session model. Missing tier mappings therefore work without configuration. If a configured model is invalid or its provider credentials are unavailable, Honeycomb reports a warning and falls back to the current session model. Run `/reload` after manually changing Pi settings.
+
+Subagents run as plain Pi sessions without extensions and with only the profile's tool allowlist, so Honeycomb's permission rules do not apply inside them. The `subagent` tool call itself still needs approval in Manual mode.
 
 On the first session start outside Plan mode, Honeycomb creates `.pi/config.json` with the current safe
 package defaults if it does not exist. Existing files are never overwritten.

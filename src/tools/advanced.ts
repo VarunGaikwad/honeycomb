@@ -55,13 +55,37 @@ export function createAdvancedTools(): Tool<Args>[] {
       await writeJson(checkedStatePath(dir, `${checkpoint.id}.json`), checkpoint);
       return { success: true, output: checkpoint.id, metadata: { fileCount: files.length } };
     }),
-    makeTool('subagent', 'Delegate a focused task to an isolated read-only agent when the current user request explicitly authorizes it. Pass agent to select a named profile.', {
-      task: 'string', agent: 'string?',
-    }, async (a, c) => {
-      if (!c.delegateAgent) return { success: false, error: 'Agent delegation is unavailable in this context' };
-      const result = await c.delegateAgent(a.task as string, a.agent as string | undefined);
-      return typeof result === 'string' ? { success: true, output: result } : result;
-    }),
+    {
+      name: 'subagent',
+      description: 'Delegate one task or up to 32 independent tasks to a bundled specialist profile from src/agents',
+      parameters: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string' },
+          task: { type: 'string' },
+          tasks: { type: 'array', items: { type: 'string' } },
+        },
+        additionalProperties: false,
+      },
+      promptGuidelines: [
+        'Use this only when the user explicitly asks for subagents or delegation.',
+        'Choose tester for tests, planner for investigation, reviewer for review, implementer for focused changes, or a user-named profile from src/agents.',
+        'Use tasks for independent work that can run in parallel; at most four run concurrently.',
+      ],
+      validate: (value): value is Args => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+        const args = value as Args;
+        const agent = args.agent === undefined || (typeof args.agent === 'string' && args.agent.length > 0);
+        const task = typeof args.task === 'string' && args.task.length > 0;
+        const tasks = Array.isArray(args.tasks) && args.tasks.length > 0 && args.tasks.every(item => typeof item === 'string' && item.length > 0);
+        return agent && (task !== tasks) && Object.keys(args).every(key => key === 'agent' || key === 'task' || key === 'tasks');
+      },
+      execute: async (a, c) => {
+        if (!c.delegateAgent) return { success: false, error: 'Agent delegation is unavailable in this context' };
+        const tasks = typeof a.task === 'string' ? [a.task] : a.tasks as string[];
+        return { success: true, output: await c.delegateAgent({ agent: a.agent as string | undefined, tasks }) };
+      },
+    },
   ];
 }
 

@@ -12,7 +12,6 @@ export interface ToolContext {
   authorizeWebSearch?: () => string | undefined;
   canAccessMemory?: (file: string, write: boolean) => boolean;
   authorizeImage?: () => boolean;
-  delegatedAccess?: () => boolean;
   imageApprovalCurrent?: () => boolean;
   canReadLspLocation?: (file: string) => boolean;
   todoStore?: { read(): Todo[]; write(items: Todo[]): void };
@@ -24,7 +23,7 @@ export interface ToolContext {
   confirmSensitiveRead?: (description: string) => Promise<boolean>;
   confirmCommand?: (command: string, shell?: 'bash' | 'powershell' | 'node') => Promise<boolean>;
   askUser?: (question: string) => Promise<string>;
-  delegateAgent?: (task: string, agent?: string) => Promise<string | ToolResult>;
+  delegateAgent?: (request: { agent?: string; tasks: string[] }) => Promise<string>;
 }
 
 export interface ToolResult {

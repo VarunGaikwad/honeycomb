@@ -4,12 +4,14 @@ import { ensureProjectConfig, loadProjectConfig } from './config/project.ts';
 import { ensureQuietStartup, registerSystemInstruction, registerTools } from './extension/index.ts';
 import {
   registerBtwCommand,
+  registerCouncilCommand,
   registerDiffCommand,
   registerDiscoveryCommands,
   registerDoctorCommand,
   registerGoalCommand,
   registerInitCommand,
   registerPlanCommand,
+  registerOrchestratorCommand,
   registerReviewCommand,
   registerSecurityReviewCommand,
   registerSimplifyCommand,
@@ -24,20 +26,20 @@ import { registerScopedRulesCommand } from './extension/scoped-rules.ts';
 import { registerMemoryCommands } from './commands/memory.ts';
 import { registerHooksCommand } from './commands/hooks.ts';
 import { registerStatsCommand } from './commands/stats.ts';
-import { createDelegationRequests, type DelegationRequests } from './extension/subagents/request.ts';
+import { ensureSessionSubagentModelSettings } from './extension/subagent-settings.ts';
 
 // Pi extension entry point.
 // Loaded via the "pi.extensions" manifest in package.json.
 // Test with: pi -e ./
 export default function (pi: ExtensionAPI) {
-  let delegation: DelegationRequests | undefined;
-  const permissionModes = createPermissionModes(pi, { authorizeSubagent: ctx => !!delegation?.current(ctx) });
-  delegation = createDelegationRequests(pi, permissionModes);
-  const { processManager, hasMemory, hasSubagent } = registerTools(pi, permissionModes, delegation);
+  const permissionModes = createPermissionModes(pi);
+  const { processManager, hasMemory } = registerTools(pi, permissionModes);
   if (hasMemory) registerMemoryCommands(pi, permissionModes);
-  registerSystemInstruction(pi, permissionModes, hasSubagent ? delegation : undefined);
+  registerSystemInstruction(pi, permissionModes);
   registerScopedRulesCommand(pi, permissionModes);
   registerBtwCommand(pi, permissionModes);
+  registerCouncilCommand(pi);
+  registerOrchestratorCommand(pi);
   registerDiffCommand(pi, permissionModes);
   registerDiscoveryCommands(pi, permissionModes);
   registerHooksCommand(pi, permissionModes, processManager);
@@ -55,6 +57,8 @@ export default function (pi: ExtensionAPI) {
   registerWorkingFeedback(pi);
 
   pi.on('session_start', async (event, ctx) => {
+    const subagentSettingsWarning = await ensureSessionSubagentModelSettings(pi, ctx);
+    if (subagentSettingsWarning) ctx.ui.notify(`Honeycomb: ${subagentSettingsWarning}`, 'warning');
     if (ctx.mode === 'tui') {
       const config = await loadProjectConfig(ctx.cwd);
       installTui(ctx, permissionModes, config.ui?.footerStyle ?? BI_CONFIG.ui.footerStyle, event.reason === 'startup');
