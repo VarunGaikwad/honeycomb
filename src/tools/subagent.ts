@@ -67,7 +67,7 @@ type BuiltInAgent = AgentProfile & { name: string };
 async function discoverBuiltInAgents(): Promise<BuiltInAgent[]> {
   const files = await markdownFiles(agentsDirectory);
   const agents = await Promise.all(files.map(async (file): Promise<BuiltInAgent> => {
-    const content = await readFile(file, 'utf8');
+    const content = (await readFile(file, 'utf8')).replace(/\r\n/g, '\n');
     const match = /^---\n[\s\S]*?\n---\n([\s\S]*)$/u.exec(content);
     const fields = match ? content.slice(4, content.indexOf('\n---\n', 4)).split('\n') : [];
     const field = (key: string) => fields.find(line => line.startsWith(`${key}:`))?.slice(key.length + 1).trim();
@@ -369,8 +369,11 @@ async function runSubagent(
     // --no-extensions keeps the child identical whether Honeycomb is installed
     // globally or launched through `bee`: without it a child that loads Honeycomb
     // runs its Manual-mode gate without a UI and loses write/edit/bash.
-    const child = spawn(options.command ?? 'pi', [
-      '--no-session', '--no-extensions', '--mode', 'text', '--print',
+    // Windows cannot spawn the `pi` .cmd shim without cmd.exe, which would mangle the prompt and task.
+    // Re-run the Pi CLI entry hosting this extension with the same Node binary instead.
+    const launcher = options.command ? [options.command] : process.platform === 'win32' ? [process.execPath, process.argv[1]!] : ['pi'];
+    const child = spawn(launcher[0]!, [
+      ...launcher.slice(1), '--no-session', '--no-extensions', '--mode', 'text', '--print',
       '--provider', model.provider, '--model', model.id,
       '--tools', agent.tools.join(','), '--append-system-prompt', agent.prompt, `Task: ${task}`,
     ], {
