@@ -108,9 +108,9 @@ Inside pi:
 - `/plan [request]` — enter Plan mode or start a planning turn; `/plan show` displays the session note subject to read rules
 - `/security-review staged|unstaged` — explicitly approve a bounded local diff for a separate tool-free model review
 - `/help`, `/skills`, `/context [details]`, `/status` — local command discovery and session metadata
-- **Saar** keeps replies short by default; ask for more detail when you want it. This guides reply length, not the model's token limit.
-- **Saral** favors the simplest readable code that does the job and checks it with a focused test or runnable example.
-- **Sawal** asks one question at a time when a request is unclear, using each answer to narrow down what you want before acting. Clear requests need no questions. All three skills apply by default in their scope; you can also use `/skill:saar <request>`, `/skill:saral <task>`, or `/skill:sawal <request>`.
+- **Tldr** keeps replies short by default; ask for more detail when you want it. This guides reply length, not the model's token limit.
+- **Minimal-code** favors the simplest readable code that does the job and checks it with a focused test or runnable example.
+- **Sherlock** asks one question at a time when a request is unclear, using each answer to narrow down what you want before acting. Clear requests need no questions. All three skills apply by default in their scope; you can also use `/skill:tldr <request>`, `/skill:minimal-code <task>`, or `/skill:sherlock <request>`.
 - `/stats [recent <1–10>]` — local session usage, not provider billing
 - `/memory [note-number]`, `/remember <note>` — browse project notes or append one with confirmation
 - `/rules [relative-path|clear]` — select or clear a branch-local path for scoped project instructions
@@ -391,7 +391,7 @@ all tool groups are enabled by default:
 
 ### Bundled subagents
 
-Ask the main agent to use a subagent, then name any Markdown profile in `src/agents/` (for example `implementer`, `planner`, `reviewer`, or `tester`). Profiles are discovered at runtime and each runs in an isolated Pi session with its own role prompt and tool allowlist. Pass independent work through `tasks`; up to four run concurrently (32 per call).
+Ask the main agent to use a subagent, then name any Markdown profile in `src/agents/` (for example `implementer`, `planner`, `reviewer`, `tester`, `summarizer`, `docs-writer`, `formatter`, `explorer`, `researcher`, `debugger`, `developer`, or `architect`). Profiles are discovered at runtime and each runs in an isolated Pi session with its own role prompt and tool allowlist. Pass independent work through `tasks`; up to four run concurrently (32 per call).
 
 Profiles declare a provider-neutral model tier: `fast` for exploration and research, `balanced` for planning and review, and `strong` for implementation, debugging, and testing. On the first session start, Honeycomb creates the `honeycomb.subagentModels` block in Pi's user-level `~/.pi/agent/settings.json` and points every tier at Pi's active model, so the file is ready to edit without any setup. Existing mappings are never overwritten, and missing tiers are filled in with the active model.
 
