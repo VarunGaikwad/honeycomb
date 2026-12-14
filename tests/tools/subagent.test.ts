@@ -17,14 +17,17 @@ import { ensureSessionSubagentModelSettings } from '../../src/extension/subagent
 
 test('discovers and loads Markdown agent profiles', async () => {
   const agents = await listBuiltInAgents();
-  assert.ok(agents.includes('architect'));
+  assert.ok(agents.includes('council/architect'));
   assert.ok(agents.includes('tester'));
+  const architect = await loadBuiltInAgent('council/architect');
   const tester = await loadBuiltInAgent('tester');
   const explorer = await loadBuiltInAgent('explorer');
+  assert.equal(architect.modelTier, 'balanced');
+  assert.match(architect.prompt, /architecture/);
   assert.equal(tester.modelTier, 'strong');
   assert.equal(explorer.modelTier, 'fast');
   for (const agent of agents) {
-    assert.ok(['fast', 'balanced', 'strong'].includes((await loadBuiltInAgent(agent)).modelTier));
+    assert.ok(['fast', 'balanced', 'strong', 'bulk'].includes((await loadBuiltInAgent(agent)).modelTier));
   }
   assert.ok(tester.tools.includes('bash'));
   assert.match(tester.prompt, /software testing specialist/);
@@ -81,6 +84,7 @@ test('creates missing subagent model settings with the active model and preserve
       fast: 'minimax/MiniMax-M3',
       balanced: 'minimax/MiniMax-M3',
       strong: 'minimax/MiniMax-M3',
+      bulk: 'minimax/MiniMax-M3',
     });
 
     await writeFile(file, JSON.stringify({
@@ -97,6 +101,7 @@ test('creates missing subagent model settings with the active model and preserve
     assert.equal(preserved.honeycomb.subagentModels.fast, 'anthropic/claude-sonnet-4-5');
     assert.equal(preserved.honeycomb.subagentModels.balanced, 'minimax/MiniMax-M3');
     assert.equal(preserved.honeycomb.subagentModels.strong, 'minimax/MiniMax-M3');
+    assert.equal(preserved.honeycomb.subagentModels.bulk, 'minimax/MiniMax-M3');
     assert.equal(preserved.honeycomb.subagentModelOverrides.tester, 'anthropic/claude-opus-5-5');
 
     const unchanged = await ensureSubagentModelSettings(file, { provider: 'minimax', id: 'MiniMax-M3' });
@@ -129,6 +134,7 @@ test('session startup creates global subagent settings from the active model', a
       fast: 'minimax/MiniMax-M3',
       balanced: 'minimax/MiniMax-M3',
       strong: 'minimax/MiniMax-M3',
+      bulk: 'minimax/MiniMax-M3',
     });
   } finally {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -167,11 +173,14 @@ test('subagents run isolated Pi commands with the resolved model and preserve pa
       '    *) last="$1"; shift ;;',
       '  esac',
       'done',
+      "printf 'start\\n' >> events.log",
+      'sleep 0.1',
+      "printf 'end\\n' >> events.log",
       'printf "provider=%s model=%s task=%s" "$provider" "$model" "$last"',
       '',
     ].join('\n'));
     await chmod(command, 0o755);
-    const output = await delegateSubagents(['first', 'second'], {
+    const result = await delegateSubagents(['first', 'second'], {
       command,
       workingDirectory: directory,
       currentModel: { provider: 'minimax', id: 'MiniMax-M3' },
@@ -180,8 +189,88 @@ test('subagents run isolated Pi commands with the resolved model and preserve pa
         honeycomb: { subagentModels: { strong: 'minimax/MiniMax-M3' } },
       }),
     });
-    assert.match(output, /### Task 1 completed\n\nprovider=minimax model=MiniMax-M3 task=Task: first/);
-    assert.match(output, /### Task 2 completed\n\nprovider=minimax model=MiniMax-M3 task=Task: second/);
+    assert.equal(result.success, true);
+    assert.deepEqual(result.metadata, { agent: 'implementer', total: 2, succeeded: 2, failed: 0 });
+    assert.match(result.output, /### Task 1 completed\n\nprovider=minimax model=MiniMax-M3 task=Task: first/);
+    assert.match(result.output, /### Task 2 completed\n\nprovider=minimax model=MiniMax-M3 task=Task: second/);
+
+    const councilOutput = await delegateSubagents(['Review the design'], {
+      agent: 'council/architect',
+      command,
+      workingDirectory: directory,
+      currentModel: { provider: 'minimax', id: 'MiniMax-M3' },
+      availableModels: [{ provider: 'minimax', id: 'MiniMax-M3' }],
+    });
+    assert.equal(councilOutput.success, true);
+    assert.match(councilOutput.output, /Subagent council\/architect completed\n\nprovider=minimax model=MiniMax-M3 task=Task: Review the design/);
+
+    await writeFile(path.join(directory, 'events.log'), '');
+    const councilAgents = ['architect', 'critic', 'pragmatist', 'security', 'ux', 'performance', 'qa', 'jester'];
+    const overlappingCalls = await Promise.all(councilAgents.map((name, index) =>
+      delegateSubagents([`Council task ${index}`], {
+        agent: `council/${name}`,
+        command,
+        workingDirectory: directory,
+        currentModel: { provider: 'minimax', id: 'MiniMax-M3' },
+        availableModels: [{ provider: 'minimax', id: 'MiniMax-M3' }],
+      })));
+    assert.equal(overlappingCalls.length, councilAgents.length);
+    assert.ok(overlappingCalls.every(result => result.success && result.output.includes('provider=minimax model=MiniMax-M3')));
+    const events = (await readFile(path.join(directory, 'events.log'), 'utf8')).trim().split('\n');
+    let active = 0;
+    let maximumActive = 0;
+    for (const event of events) {
+      active += event === 'start' ? 1 : -1;
+      maximumActive = Math.max(maximumActive, active);
+    }
+    assert.equal(maximumActive, 4);
+    assert.equal(active, 0);
+    assert.equal(events.filter(event => event === 'start').length, 8);
+    assert.equal(events.filter(event => event === 'end').length, 8);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('subagent failures, partial results, and timeouts are labeled and returned to the coordinator', { skip: process.platform === 'win32' }, async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'bi-subagent-failures-'));
+  try {
+    const command = path.join(directory, 'fake-pi');
+    await writeFile(command, [
+      '#!/bin/sh',
+      'last=',
+      'while [ "$#" -gt 0 ]; do last="$1"; shift; done',
+      'case "$last" in',
+      '  "Task: fail") printf "child exploded\\n" >&2; exit 7 ;;',
+      '  "Task: slow") exec sleep 5 ;;',
+      '  *) printf "child ok" ;;',
+      'esac',
+      '',
+    ].join('\n'));
+    await chmod(command, 0o755);
+    const base = {
+      command,
+      workingDirectory: directory,
+      currentModel: { provider: 'minimax', id: 'MiniMax-M3' },
+      availableModels: [{ provider: 'minimax', id: 'MiniMax-M3' }],
+    };
+
+    const failed = await delegateSubagents(['fail'], { ...base, agent: 'council/critic' });
+    assert.equal(failed.success, false);
+    assert.match(failed.output, /Subagent council\/critic failed\n\nchild exploded/);
+    assert.deepEqual(failed.metadata, { agent: 'council/critic', total: 1, succeeded: 0, failed: 1 });
+
+    const partial = await delegateSubagents(['ok', 'fail'], { ...base, agent: 'council/critic' });
+    assert.equal(partial.success, false);
+    assert.match(partial.output, /Parallel: 1\/2 succeeded/);
+    assert.match(partial.output, /### Task 1 completed\n\nchild ok/);
+    assert.match(partial.output, /### Task 2 failed\n\nchild exploded/);
+    assert.deepEqual(partial.metadata, { agent: 'council/critic', total: 2, succeeded: 1, failed: 1 });
+
+    const timedOut = await delegateSubagents(['slow'], { ...base, agent: 'council/security', timeoutMs: 50 });
+    assert.equal(timedOut.success, false);
+    assert.match(timedOut.output, /Subagent council\/security failed\n\nSubagent timed out after 50 ms/);
+    assert.deepEqual(timedOut.metadata, { agent: 'council/security', total: 1, succeeded: 0, failed: 1 });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

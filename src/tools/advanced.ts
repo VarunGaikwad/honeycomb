@@ -83,7 +83,7 @@ export function createAdvancedTools(): Tool<Args>[] {
       execute: async (a, c) => {
         if (!c.delegateAgent) return { success: false, error: 'Agent delegation is unavailable in this context' };
         const tasks = typeof a.task === 'string' ? [a.task] : a.tasks as string[];
-        return { success: true, output: await c.delegateAgent({ agent: a.agent as string | undefined, tasks }) };
+        return await c.delegateAgent({ agent: a.agent as string | undefined, tasks });
       },
     },
   ];

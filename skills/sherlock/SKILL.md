@@ -1,5 +1,5 @@
 ---
-name: sawal
+name: sherlock
 description: Ask clarifying questions before starting work. Use when a request is underspecified in a way that changes the result ("build me a dashboard", "make this better", "help with my project", or any task with two plausible readings that lead to different deliverables), and whenever the user says "ask me questions", "interview me" or "sawal", or wants to think an idea through before building.
 ---
 

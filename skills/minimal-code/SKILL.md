@@ -1,5 +1,5 @@
 ---
-name: saral
+name: minimal-code
 description: Write the smallest readable code that does exactly what was asked, with no extra features, abstractions, options, or dependencies. Use for any request to write, change, fix, or add to code (functions, scripts, bug fixes, small features, edits in an existing codebase), and whenever the user says "simple", "minimal", "keep it small", "don't over-engineer", "just do X", or "saral", even if they never mention simplicity.
 ---
 

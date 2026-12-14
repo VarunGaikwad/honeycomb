@@ -14,9 +14,9 @@ import { activePathRules } from './scoped-rules.ts';
 import type { DelegationRequests } from './subagents/request.ts';
 
 const bundledScopes = new Map([
-  ['saar', 'replies'],
-  ['saral', 'coding tasks'],
-  ['sawal', 'unclear requests'],
+  ['tldr', 'replies'],
+  ['minimal-code', 'coding tasks'],
+  ['sherlock', 'unclear requests'],
 ]);
 const bundledBodies = new Map<string, string>();
 

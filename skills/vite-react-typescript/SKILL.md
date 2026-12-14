@@ -1,5 +1,5 @@
 ---
-name: vite-react-ts
+name: vite-react-typescript
 description: Rules for writing and fixing Vite 8, React 19 and TypeScript 6/7 code in apps that
   have vite.config.ts, tsconfig.json and .tsx files. Use whenever you edit .tsx or .ts
   files, vite.config.ts, tsconfig files or package.json dependencies, write React

@@ -47,16 +47,16 @@ const buildCouncilPrompt = (agents: string[], task: string) =>
   `
 Run a council using the subagent tool.
 
-Make one subagent call per agent: ${agents.join(', ')}. Issue them in parallel if the tool allows.
+Make one subagent call per agent: ${agents.join(', ')}. Issue all calls together in one assistant message so they run concurrently; at most four child processes run at once.
 - Set the agent to the exact agent name.
 - Build ONE shared context block (relevant file paths, constraints, earlier decisions from this conversation) and give every agent the identical task + identical context block.
 - The context block must contain facts only. Do NOT include your own proposed solution, preference, or analysis — that would anchor the council.
 - Don't add role instructions; each agent uses its bundled profile. Don't show one agent's output to another.
-- If an agent fails, note it in the report and carry on.
+- If an agent fails or times out, include its error in the report and carry on with the successful reports. Never invent a position, confidence, or findings for a failed agent. If every agent fails, report the failures and stop without a council recommendation.
 
 Then write one council report:
-1. **Positions** — table: agent | Position | Confidence (from each report).
-2. **Agreement** — points raised independently by 2+ agents.
+1. **Positions** — table of every requested agent: agent | Position | Confidence. Take these from successful reports; for a failed agent use Failed and —.
+2. **Agreement** — points raised independently by 2+ successful agents.
 3. **Disagreement** — attribute each view; keep the dissent, don't average it away.
 4. **Key risks** — every [high] finding, with agent, evidence (path:line), and its [verified]/[assumed] tag.
 5. **Recommendation** — weigh by evidence, not vote count: a [verified] high finding outweighs several unsupported "Support" positions. If you overrule a [high] finding, say why explicitly.
