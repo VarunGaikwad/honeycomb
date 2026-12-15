@@ -60,7 +60,7 @@ test('approved PowerShell runs in the workspace with Unicode output and an exact
   assert.equal(prompts, 4);
   for (const name of ['powershell', 'background', 'terminal']) {
     for (const mode of ['plan', 'dontAsk']) assert.equal(decidePermission(mode, name, args, cwd).action, 'deny');
-    assert.equal(decidePermission('bypassPermissions', name, { command: 'pwd' }, cwd).action, 'ask');
+    assert.equal(decidePermission('bypassPermissions', name, { command: 'pwd' }, cwd).action, 'allow');
     assert.equal(decidePermission('default', name, args, cwd, { deny: ['powershell:*'] }).action, 'deny');
   }
 });

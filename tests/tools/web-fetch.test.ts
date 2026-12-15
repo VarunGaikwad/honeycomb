@@ -16,7 +16,7 @@ test('web fetch denies unsafe URLs, nonpublic DNS answers and noninteractive pol
   for (const bad of ['10.0.0.2', '100.100.100.200', '127.0.0.1', '169.254.169.254', '168.63.129.16', '172.16.0.1',
     '192.168.1.1', '198.18.1.1', '224.1.0.1', '::ffff:127.0.0.1']) assert.throws(() => publicAddress(['93.184.216.34', bad]), /public IPv4/, bad);
   for (const mode of ['plan', 'dontAsk']) assert.equal(decidePermission(mode, 'web_fetch', { url }, ctx.workingDirectory).action, 'deny');
-  assert.equal(decidePermission('bypassPermissions', 'web_fetch', { url }, ctx.workingDirectory, { allow: ['web_fetch:*'] }).action, 'ask');
+  assert.equal(decidePermission('bypassPermissions', 'web_fetch', { url }, ctx.workingDirectory, { allow: ['web_fetch:*'] }).action, 'allow');
   assert.equal(decidePermission('auto', 'web_fetch', { url }, ctx.workingDirectory, { deny: ['web_fetch:https://example.org/*'] }).action, 'deny');
 });
 

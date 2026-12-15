@@ -9,7 +9,6 @@ import {
 import { BI_CONFIG } from '../config/index.ts';
 import { loadProjectConfig } from '../config/project.ts';
 import type { PermissionController } from './permission-modes/index.ts';
-import { SKIP_APPROVALS_MODE } from './permission-modes/policy.ts';
 import { activePathRules } from './scoped-rules.ts';
 import type { DelegationRequests } from './subagents/request.ts';
 
@@ -100,8 +99,8 @@ export function registerSystemInstruction(pi: ExtensionAPI, permissionModes?: Pe
     const mode = permissionModes?.mode;
     const guidance = mode === 'plan'
       ? 'Investigate without changing project files. Use plan_note for the current session plan; implementation requires explicit approval.'
-      : mode === SKIP_APPROVALS_MODE
-        ? 'The launch flag grants approval for eligible local tool calls. Hard blocks and actions requiring separate consent still apply; do not work around them.'
+      : mode === 'bypassPermissions'
+        ? 'Routine Honeycomb permission prompts are bypassed. Platform, host, and tool-integrity checks still apply; do not work around them.'
         : 'Tool calls are subject to the current permission gate and existing tool safety checks.';
     const instruction = permissionModes ? `\n\nCurrent permission mode: ${permissionModes.label}. ${guidance}` : '';
     return { systemPrompt: buildBiSystemPrompt(event.systemPromptOptions, configured?.additional, scoped) + instruction + (routing ? `\n\n${routing}` : '') };

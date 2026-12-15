@@ -14,7 +14,6 @@ import { imageMime } from '../../tools/image-read.ts';
 
 export type Decision = { action: 'allow' | 'ask' | 'deny'; reason: string; source?: 'rule' | 'default' | 'boundary' };
 export interface PermissionRules { allow?: string[]; ask?: string[]; deny?: string[] }
-export const SKIP_APPROVALS_MODE = 'skipApprovals';
 const result = (action: Decision['action'], reason: string, source: Decision['source'] = 'boundary'): Decision => ({ action, reason, source });
 
 /** Directory operations can affect protected descendants even when the parent is ordinary. */
@@ -106,8 +105,9 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
   const args = input as Record<string, unknown>;
   if (isMcpResourceTool(toolName)) {
     if (!validMcpResourceArgs(toolName, args)) return result('deny', 'MCP resource calls require a server and valid resource arguments');
-    if (mode === 'plan' || mode === 'dontAsk' || mode === SKIP_APPROVALS_MODE) return result('deny', 'This mode blocks MCP resource calls');
+    if (mode === 'plan' || mode === 'dontAsk') return result('deny', 'This mode blocks MCP resource calls');
     if (rules.deny?.some(rule => matchesRule(toolName, args, rule, cwd))) return result('deny', 'Denied by permission rule', 'rule');
+    if (mode === 'bypassPermissions') return result('allow', 'Bypass mode', 'default');
     return result('ask', 'MCP resources require one-time approval');
   }
   if (toolName === 'notebook_edit' && !validNotebookEdit(args)) return result('deny', 'Invalid notebook edit arguments');
@@ -129,8 +129,10 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
       writePaths.push((edit as Record<string, unknown>).path);
     }
   }
+  const bypass = mode === 'bypassPermissions';
   let outside = false, sensitive = false;
-  const check = (target: unknown, write: boolean, workspaceOnly: boolean): Decision | undefined => {
+  const check = (target: unknown, write: boolean, pathScoped: boolean): Decision | undefined => {
+    const workspaceOnly = pathScoped && !bypass;
     if (typeof target !== 'string' || !target || target.includes('\0')) return result('deny', 'Invalid path');
     try {
       const root = resolvePermissionPath(cwd, '.');
@@ -143,7 +145,7 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
       if (workspaceOnly && !isWithin(base, candidate)) return result('deny', 'Path is outside the working directory');
       const resolved = resolvePermissionPath(base, candidate);
       if (workspaceOnly && !isWithin(root, resolved)) return result('deny', 'Path is outside the working directory');
-      if (isProtectedWrite(lexical) || isProtectedWrite(candidate) || isProtectedWrite(resolved)) {
+      if (!bypass && (isProtectedWrite(lexical) || isProtectedWrite(candidate) || isProtectedWrite(resolved))) {
         if (write) return result('deny', 'Protected path');
         sensitive = true;
       }
@@ -155,7 +157,7 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
   const image = toolName === 'read' && !!imageMime(args.path);
   if (image && (sensitive || args.offset !== undefined || args.limit !== undefined)) return result('deny', 'Images require a non-protected path without a line range');
   if (sensitive && ['glob', 'lsp'].includes(toolName)) return result('deny', `${toolName === 'glob' ? 'Glob' : 'LSP'} requires a non-protected workspace path`);
-  if (['delete', 'move', 'copy'].includes(toolName)) {
+  if (!bypass && ['delete', 'move', 'copy'].includes(toolName)) {
     const target = toolName === 'delete' ? args.path : args.source;
     try {
       if (typeof target !== 'string' || containsProtectedDescendant(cwd, target)) return result('deny', 'Directory contains protected paths');
@@ -172,10 +174,12 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
   if (powershell && typeof args.command === 'string') {
     shellUnknown = true;
   } else if (shellTool && typeof args.command === 'string') {
-    const shell = classifyShell(args.command, cwd);
-    if (shell.kind === 'deny') return result('deny', shell.reason);
-    if (shell.kind === 'unknown') shellUnknown = true;
-    else for (const operand of shell.paths) { const failure = check(operand, false, false); if (failure) return failure; }
+    if (!bypass) {
+      const shell = classifyShell(args.command, cwd);
+      if (shell.kind === 'deny') return result('deny', shell.reason);
+      if (shell.kind === 'unknown') shellUnknown = true;
+      else for (const operand of shell.paths) { const failure = check(operand, false, false); if (failure) return failure; }
+    }
   } else if (shellTool && toolName !== 'terminal') return result('deny', 'Missing command');
   if (toolName === 'write' && typeof args.content !== 'string') return result('deny', 'Invalid write content');
   if (toolName === 'plan_note' && typeof args.content !== 'string') return result('deny', 'Invalid plan note content');
@@ -209,29 +213,8 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
     matchesRule(toolName, readPath === undefined ? args : { ...args, path: readPath }, rule, cwd) ||
     (!!backend && backend !== toolName && typeof args.command === 'string' && matchesRule(backend, args, rule, cwd))) ?? false;
   if (matches(rules.deny)) return result('deny', 'Denied by permission rule', 'rule');
-  if (mode === SKIP_APPROVALS_MODE) {
-    if (matches(rules.ask)) return result('deny', 'Requires approval by permission rule; launch consent does not override it', 'rule');
-    if (sensitive || outside) return result('deny', 'Sensitive or outside path requires separate approval');
-    if (toolName === 'git_add') {
-      const paths = args.paths;
-      if (!Array.isArray(paths) || !paths.length) return result('deny', 'Staging requires explicit paths');
-      for (const target of paths) {
-        if (typeof target !== 'string' || target.startsWith(':') || /[*?\[\]\\]/.test(target)) return result('deny', 'Staging without a prompt requires literal paths');
-        const failure = check(target, true, true);
-        if (failure) return failure;
-        try {
-          if (containsProtectedDescendant(cwd, target)) return result('deny', 'Staging path contains protected paths');
-        } catch { return result('deny', 'Unable to classify staging path safely'); }
-      }
-    }
-    const posixCommand = backend === 'bash' && typeof args.command === 'string' && args.command.trim() && !args.command.includes('\0');
-    if (posixCommand || listBranches || (!image && ['read', 'ls', 'find', 'glob', 'git_status', 'git_diff', 'git_log', 'git_add', 'git_commit',
-          'write', 'edit', 'apply_patch', 'mkdir', 'copy', 'move', 'delete', 'notebook_edit',
-          'process', 'kill', 'todo', 'goal_report', 'plan', 'ask_user'].includes(toolName))) {
-      return result('allow', 'Allowed by launch consent', 'default');
-    }
-    return result('deny', 'Tool is not eligible for launch consent');
-  }
+  if (toolName === 'lsp' && rules.deny?.some(rule => matchesRule('read', { path: args.path }, rule, cwd))) return result('deny', 'LSP source file is restricted by read policy');
+  if (bypass) return result('allow', 'Bypass mode', 'default');
   if (image) return mode === 'dontAsk' ? result('deny', 'No prompts mode blocks image attachments') : result('ask', 'Attaching an image requires one-time approval');
   if (toolName === 'subagent' && authorizedSubagent) {
     if (mode === 'dontAsk') return result('deny', 'No prompts mode blocks delegation');
@@ -245,7 +228,6 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
   if (toolName === 'web_fetch') return mode === 'dontAsk'
     ? result('deny', 'No prompts mode blocks web fetch')
     : result('ask', 'Public web fetch requires one-time approval');
-  if (toolName === 'lsp' && rules.deny?.some(rule => matchesRule('read', { path: args.path }, rule, cwd))) return result('deny', 'LSP source file is restricted by read policy');
   if (matches(rules.ask)) return result(mode === 'dontAsk' ? 'deny' : 'ask', 'Requires approval by permission rule', 'rule');
   if (shellUnknown) return result(mode === 'dontAsk' ? 'deny' : 'ask', 'Unclassified shell command requires approval');
   if (sensitive || outside) return result(mode === 'dontAsk' ? 'deny' : 'ask', 'Sensitive or outside path requires approval');
@@ -260,7 +242,6 @@ export function decidePermission(mode: string, toolName: string, input: unknown,
     return result('allow', 'Allowed by trusted user rule', 'rule');
   }
   if (ordinaryEdit && ['acceptEdits', 'auto'].includes(mode)) return result('allow', 'Project edit', 'default');
-  if (mode === 'bypassPermissions' && (ordinaryEdit || toolName === 'delete' || (shellTool && typeof args.command === 'string'))) return result('allow', 'Bypass mode', 'default');
   if (mode === 'dontAsk') return result('deny', 'Permission requires confirmation');
   return result('ask', 'Permission requires confirmation', 'default');
 }

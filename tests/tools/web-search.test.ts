@@ -39,10 +39,10 @@ test('Tavily search uses only approved queries, authenticates without exposing t
   assert.equal(calls, 1);
 });
 
-test('web search requires confirmation even with an allow rule; Plan and deny rules block it', () => {
+test('web search is allowed in Bypass; Plan and deny rules block it', () => {
   const decide = (mode: string, rules = {}) => decidePermission(mode, 'web_search', args, ctx.workingDirectory, rules).action;
   assert.equal(decide('auto', { allow: ['web_search:*'] }), 'ask');
-  assert.equal(decide('bypassPermissions'), 'ask');
+  assert.equal(decide('bypassPermissions'), 'allow');
   assert.equal(decide('plan'), 'deny');
   assert.equal(decide('dontAsk'), 'deny');
   assert.equal(decide('auto', { deny: ['web_search:Node.js*'] }), 'deny');

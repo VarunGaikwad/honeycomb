@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { link, mkdtemp, readFile, rename, rm, symlink, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -78,12 +79,12 @@ test('the Pi tool gate rejects linked project permission rules', async () => {
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-function host(flag?: string, reviewer?: any) {
+function host(flag?: string | Record<string, unknown>, reviewer?: any) {
   const events = new Map<string, any[]>(), entries: any[] = [];
   const tools = new Map<string, any>();
   let shortcut: any, tool: any, active = ['read', 'write', 'bash', 'goal_report'];
   const pi: any = {
-    registerFlag() {}, getFlag() { return flag; },
+    registerFlag() {}, getFlag(name: string) { return typeof flag === 'object' ? flag[name] : flag; },
     registerShortcut(_key: string, opts: any) { shortcut = opts.handler; },
     registerTool(definition: any) { tool = definition; tools.set(definition.name, definition); },
     on(name: string, handler: any) { events.set(name, [...(events.get(name) ?? []), handler]); },
@@ -105,19 +106,22 @@ test('modes apply path, rule and Plan boundaries in every mode', async () => {
   try {
     await mkdir(path.join(cwd, 'dir')); await writeFile(path.join(cwd, 'dir', '.env'), 'secret');
     await symlink(os.tmpdir(), path.join(cwd, 'escape'));
-    for (const mode of ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions']) {
+    for (const mode of ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk']) {
       assert.equal(decidePermission(mode, 'write', { path: '.git/config' }, cwd).action, 'deny');
       assert.equal(decidePermission(mode, 'delete', { path: 'dir' }, cwd).action, 'deny');
       assert.notEqual(decidePermission(mode, 'write', { path: 'escape/file' }, cwd).action, 'allow');
       assert.notEqual(decidePermission(mode, 'unknown', {}, cwd, { allow: ['unknown:*'] }).action, 'allow');
     }
+    assert.equal(decidePermission('bypassPermissions', 'write', { path: '.git/config', content: '' }, cwd).action, 'allow');
+    assert.equal(decidePermission('bypassPermissions', 'write', { path: 'escape/file', content: '' }, cwd).action, 'allow');
+    assert.equal(decidePermission('bypassPermissions', 'unknown', {}, cwd, { allow: ['unknown:*'] }).action, 'allow');
     assert.equal(decidePermission('plan', 'read', { path: 'file' }, cwd).action, 'allow');
     assert.equal(decidePermission('plan', 'read', { path: 'file', offset: 'bad' }, cwd).action, 'deny');
     assert.equal(decidePermission('plan', 'goal_report', {}, cwd).action, 'deny');
     assert.equal(decidePermission('plan', 'goal_report', { status: 'continue', summary: 'Investigated' }, cwd).action, 'allow');
     assert.equal(decidePermission('plan', 'write', { path: 'file' }, cwd).action, 'deny');
     assert.equal(decidePermission('acceptEdits', 'apply_patch', { edits: [{ path: 'file', oldText: 'a', newText: 'b' }, { path: '../outside', oldText: 'a', newText: 'b' }] }, cwd).action, 'deny');
-    assert.equal(decidePermission('bypassPermissions', 'write', { path: 'file', content: '' }, cwd, { ask: ['write:*'] }).action, 'ask');
+    assert.equal(decidePermission('bypassPermissions', 'write', { path: 'file', content: '' }, cwd, { ask: ['write:*'] }).action, 'allow');
     assert.equal(decidePermission('dontAsk', 'read', { path: '.env' }, cwd).action, 'deny');
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
@@ -180,6 +184,14 @@ test('restricted launch choices, branch restoration and reviewer failures fail c
   try {
     const bypass = host('bypassPermissions');
     await assert.rejects(bypass.emit('session_start', {}, context(cwd, undefined, false)));
+    const dangerous = host({ 'dangerously-skip-permissions': true }), dangerousCtx = context(cwd);
+    dangerousCtx.isProjectTrusted = () => true;
+    dangerousCtx.ui.confirm = async () => true;
+    await dangerous.emit('session_start', {}, dangerousCtx);
+    assert.equal(dangerous.controller.mode, 'bypassPermissions');
+    assert.equal(await dangerous.emit('tool_call', { toolName: 'write', input: { path: 'file', content: 'ok' } }, dangerousCtx), undefined);
+    const conflicting = host({ 'permission-mode': 'default', 'dangerously-skip-permissions': true });
+    await assert.rejects(conflicting.emit('session_start', {}, context(cwd)));
     const noPrompts = host('dontAsk'), ctx = context(cwd);
     await noPrompts.emit('session_start', {}, ctx);
     assert.equal(noPrompts.controller.mode, 'dontAsk');
@@ -215,12 +227,12 @@ test('footer redraws on mode change, retains a narrow label and unsubscribes', (
   let footer: any, notify: any, unsubscribed = false, renders = 0;
   let mode: PermissionMode = 'default';
   const controller = { get mode() { return mode; }, label: 'Manual', cycle() {}, subscribe(fn: () => void) { notify = fn; return () => { unsubscribed = true; }; } };
-  const ctx: any = { cwd: process.cwd(), sessionManager: { getBranch: () => [] }, ui: { setHeader() {}, setFooter(factory: any) { footer = factory({ requestRender() { renders++; } }, { fg: (_: any, text: string) => text }, { onBranchChange: () => () => {}, getGitBranch: () => undefined }); } } };
+  const ctx: any = { cwd: process.cwd(), isIdle: () => true, sessionManager: { getBranch: () => [], getEntries: () => [], getSessionId: () => 'session', getLeafId: () => 'leaf' }, ui: { setHeader() {}, setFooter(factory: any) { footer = factory({ requestRender() { renders++; } }, { fg: (_: any, text: string) => text }, { onBranchChange: () => () => {}, getGitBranch: () => undefined }); } } };
   installTui(ctx, controller, 'compact');
-  assert.match(footer.render(12)[0], /Manual/);
-  assert.match(footer.render(80)[0], /^(?:⏸|\|\|) manual mode on\b/);
+  assert.match(footer.render(12).at(-1)!, /Manual/);
+  assert.match(footer.render(80).at(-1)!, /^(?:⏸|\|\|) manual mode on\b/);
   controller.label = 'Plan'; mode = 'plan'; notify(); assert.equal(renders, 1);
-  assert.match(footer.render(80)[0], /plan mode on/);
+  assert.match(footer.render(80).at(-1)!, /plan mode on/);
   footer.dispose(); assert.equal(unsubscribed, true);
 });
 
@@ -397,7 +409,7 @@ test('Bi undo defers its gate prompt to the target-aware confirmation', async ()
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'bi-undo-prompt-'));
   try {
     const h = host();
-    h.pi.getAllTools = () => [{ name: 'undo', sourceInfo: { path: new URL('../../src/index.ts', import.meta.url).pathname } }];
+    h.pi.getAllTools = () => [{ name: 'undo', sourceInfo: { path: fileURLToPath(new URL('../../src/index.ts', import.meta.url)) } }];
     registerTools(h.pi, h.controller);
     const ctx = context(cwd);
     let gatePrompts = 0, confirmations = 0;
@@ -442,7 +454,7 @@ test('confirmed Bypass can restore only with its launch flag; Auto counts declin
     await bypass.emit('session_start', {}, ctx);
     assert.equal(bypass.controller.mode, 'bypassPermissions');
     assert.equal(await bypass.emit('tool_call', { toolName: 'write', input: { path: 'file', content: 'ok' } }, ctx), undefined);
-    assert.equal((await bypass.emit('tool_call', { toolName: 'write', input: { path: '.env', content: 'no' } }, ctx)).block, true);
+    assert.equal(await bypass.emit('tool_call', { toolName: 'write', input: { path: '.env', content: 'no' } }, ctx), undefined);
     const h = host(undefined, { reviewer: async () => 'deny' });
     await h.emit('session_start', {}, ctx); h.shortcut(); h.shortcut(); h.shortcut();
     for (let i = 0; i < 20; i++) {

@@ -112,12 +112,13 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
     const epoch = undoEpoch;
     const mode = permissionModes?.mode ?? 'default';
     const checkUndo: NonNullable<ToolContext['checkUndo']> = entries => {
-      if (epoch !== undoEpoch || signal?.aborted || !ctx.hasUI || ['plan', 'dontAsk'].includes(mode) || (permissionModes?.mode ?? 'default') !== mode) return false;
+      if (epoch !== undoEpoch || signal?.aborted || (!ctx.hasUI && mode !== 'bypassPermissions') || ['plan', 'dontAsk'].includes(mode) || (permissionModes?.mode ?? 'default') !== mode) return false;
       const config = loadPermissionRules(ctx.cwd, () => {});
       if (config.invalid || decidePermission(mode, 'undo', {}, ctx.cwd, config.rules).action === 'deny') return false;
       return entries.every(({ file: path, before }) => before === null ? decidePermission(mode, 'delete', { path }, ctx.cwd, config.rules).action !== 'deny' : ['write', 'edit'].every(tool => decidePermission(mode, tool, tool === 'write' ? { path, content: '' } : { path, old_str: '', new_str: '' }, ctx.cwd, config.rules).action !== 'deny'));
     };
-    return { undoEpoch: epoch, undoTurn, checkUndo, confirmDestructive: (operation, targets) => prompter.confirm(ctx, `Confirm ${operation}`, literal(targets, true), signal) };
+    return { undoEpoch: epoch, undoTurn, checkUndo, confirmDestructive: (operation, targets) =>
+      mode === 'bypassPermissions' ? Promise.resolve(true) : prompter.confirm(ctx, `Confirm ${operation}`, literal(targets, true), signal) };
   };
   const rewindCommand: Parameters<ExtensionAPI['registerCommand']>[1] = {
     description: 'Restore the last tracked file operation, or inspect /rewind history [turn]',
@@ -178,6 +179,7 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
         }
         const confirm = async (title: string, text: string) => {
           const mode = permissionModes?.mode;
+          if (mode === 'bypassPermissions') return true;
           if (!ctx.hasUI || mode === 'dontAsk') return false;
           return await prompter.confirm(ctx, title, text, signal) && permissionModes?.mode === mode;
         };
@@ -185,10 +187,12 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
         const callMode = permissionModes?.mode;
         const imageModel = attachImage ? ctx.model : undefined;
         const imageApprovalCurrent = () => {
-          if (!callMode || callMode !== permissionModes?.mode || signal?.aborted || !ctx.hasUI ||
-              !ctx.isProjectTrusted?.() || ctx.model !== imageModel || !imageModel?.input?.includes('image')) return false;
+          if (!callMode || callMode !== permissionModes?.mode || signal?.aborted ||
+              (callMode !== 'bypassPermissions' && !ctx.hasUI) || !ctx.isProjectTrusted?.() ||
+              ctx.model !== imageModel || !imageModel?.input?.includes('image')) return false;
           const config = loadPermissionRules(ctx.cwd, () => {});
-          return !config.invalid && decidePermission(callMode, 'read', params, ctx.cwd, config.rules).action === 'ask';
+          const action = decidePermission(callMode, 'read', params, ctx.cwd, config.rules).action;
+          return !config.invalid && (callMode === 'bypassPermissions' ? action === 'allow' : action === 'ask');
         };
         const context: ToolContext = {
           sessionId,
@@ -209,12 +213,12 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
             return !config.invalid && decidePermission(permissionModes.mode, 'read', { path: file }, ctx.cwd, config.rules).action === 'allow';
           } } : {}),
           ...(tool.name === 'web_fetch' ? { authorizeWebFetch: () =>
-            !!permissionModes && ctx.hasUI && !!ctx.isProjectTrusted?.() && !signal?.aborted &&
+            !!permissionModes && (permissionModes.mode === 'bypassPermissions' || ctx.hasUI) && !!ctx.isProjectTrusted?.() && !signal?.aborted &&
             pi.getFlag?.(WEB_FETCH_FLAG) === true && pi.getActiveTools().includes('web_fetch') &&
             permissionModes.consumeCommitApproval(toolCallId, ctx, params as Record<string, unknown>, tool.name) === true,
           } : {}),
           ...(tool.name === 'web_search' ? { authorizeWebSearch: () => {
-            if (!permissionModes || !ctx.hasUI || !ctx.isProjectTrusted?.() || signal?.aborted ||
+            if (!permissionModes || (permissionModes.mode !== 'bypassPermissions' && !ctx.hasUI) || !ctx.isProjectTrusted?.() || signal?.aborted ||
                 pi.getFlag?.(WEB_SEARCH_FLAG) !== true || !pi.getActiveTools().includes('web_search')) return;
             const key = getTavilyKey();
             if (key && permissionModes.consumeCommitApproval(toolCallId, ctx, params as Record<string, unknown>, tool.name)) return key;
@@ -288,7 +292,8 @@ export function registerTools(pi: ExtensionAPI, permissionModes?: PermissionCont
             checkNotebookEdit: () => {
               if (!callMode || notebookEpoch !== undoEpoch || permissionModes?.mode !== callMode) return false;
               const config = loadPermissionRules(ctx.cwd, () => {});
-              return !config.invalid && decidePermission(callMode, tool.name, params, ctx.cwd, config.rules).action === 'ask';
+              const action = decidePermission(callMode, tool.name, params, ctx.cwd, config.rules).action;
+              return !config.invalid && (callMode === 'bypassPermissions' ? action === 'allow' : action === 'ask');
             },
           } : {}),
         };

@@ -8,7 +8,7 @@ const cwd = process.cwd();
 const server = 'docs';
 const target = { server, uri: 'docs://guide/install' };
 
-test('MCP policy requires explicit server and bounded arguments, honors deny rules, and always asks', () => {
+test('MCP policy requires explicit server and bounded arguments, and honors deny rules', () => {
   const read = 'read_mcp_resource';
   for (const tool of ['list_mcp_resources', 'list_mcp_resource_templates']) {
     assert.equal(decidePermission('default', tool, {}, cwd).action, 'deny');
@@ -17,7 +17,7 @@ test('MCP policy requires explicit server and bounded arguments, honors deny rul
   }
   assert.equal(decidePermission('default', read, { server }, cwd).action, 'deny');
   assert.equal(decidePermission('default', read, { ...target, uri: 'docs://guide\nother' }, cwd).action, 'deny');
-  assert.equal(decidePermission('bypassPermissions', read, target, cwd, { allow: [`${read}:*`] }).action, 'ask');
+  assert.equal(decidePermission('bypassPermissions', read, target, cwd, { allow: [`${read}:*`] }).action, 'allow');
   assert.equal(decidePermission('default', read, target, cwd, { deny: [`${read}:docs`] }).action, 'deny');
   assert.equal(decidePermission('default', read, target, cwd, { deny: [`${read}:docs://guide/*`] }).action, 'deny');
   for (const mode of ['plan', 'dontAsk']) assert.equal(decidePermission(mode, read, target, cwd).action, 'deny');

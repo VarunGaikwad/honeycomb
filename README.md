@@ -464,33 +464,11 @@ Permission dialogs show what is being requested, including proposed file changes
 | Plan (`plan`) | Restricts the active tools to investigation and session bookkeeping. `plan_note` writes only `.pi/plans/<session-id>.md`; after a change, choose whether to start in Edits or Manual, keep planning, or discard the note. |
 | Auto (`auto`) | Uses the Edits rules. With no configured reviewer it falls back to asking; the injectable reviewer receives only a safe summary and times out after 15 seconds. |
 | No prompts (`dontAsk`) | Declines calls whenever either the mode gate or a Honeycomb tool requires confirmation. Launch only with `--permission-mode dontAsk`. |
-| Bypass (`bypassPermissions`) | Skips routine mode prompts for eligible calls, after interactive confirmation at launch with `--permission-mode bypassPermissions`. |
+| Bypass (`bypassPermissions`) | Bypasses routine Honeycomb permission prompts after interactive confirmation at launch. |
 
-The last two modes are not in the shortcut cycle. Bypass cannot be restored from a transcript without the launch flag and confirmation. An approval can be granted once or, for eligible file calls, for those exact arguments and resolved paths during the session. Honeycomb rejects hard policy blocks before its own approval dialog: workspace file tools cannot open paths outside the workspace, including through symlinks, and protected shell redirects (including `2>/dev/null`) stay blocked. An approval from Pi or another layer cannot override these restrictions. Eligible sensitive or outside-path calls still require fresh confirmation. Deny rules take precedence over Ask and Allow; none can override a hard boundary.
+The last two modes are not in the shortcut cycle. Start Bypass with either `--permission-mode bypassPermissions` or `--dangerously-skip-permissions`; the latter is an alias and may only be combined with `--permission-mode bypassPermissions`. Both require an interactive confirmation, and Bypass cannot be restored from a transcript without a newly confirmed launch. The footer, `/status`, and `/permissions` show `Bypass` while active.
 
-### Skip eligible local approvals
-
-Run `bee --dangerously-skip-permissions` (or `pi -e ./ --dangerously-skip-permissions`
-from this checkout) in a project Pi already trusts. Don't combine it with
-`--permission-mode`. The flag itself is consent: there is no second launch
-confirmation. It works in interactive and non-interactive sessions when Pi can
-verify trust. It cannot be enabled from config, saved session entries, or the
-mode shortcut. The footer, `/status`, and `/permissions` show
-`Dangerous: skip approvals` while active.
-
-Unlike Bypass, this also skips the tools' own confirmations for eligible local
-calls: ordinary workspace edits and deletes, POSIX commands such as project test
-scripts, and Git staging by explicit path and commits. Unlike No prompts, it
-runs those calls instead of declining them. Explicit Ask and Deny rules,
-protected paths, and recognized shell hard blocks still apply. Tools outside the
-local allowlist (such as recursive `grep`, web and MCP calls, image attachments,
-LSP, delegation, PowerShell, and terminal input) are declined rather than
-prompting. This flag does not change task clarification, user-initiated slash
-command dialogs, or Pi/OS authentication.
-
-This is not a sandbox and does not grant additional OS privileges. Commands,
-test scripts, and Git hooks can act with your user's full permissions. Use this
-flag only with code you trust, preferably in an isolated environment.
+Bypass permits routine file, execution, Git, web, MCP, LSP, notebook, and delegated-operation approvals without prompting. Deny rules remain effective, as do platform and host restrictions, launch opt-ins, model capability checks, request-scoped delegation, and tool integrity checks such as validation, symlink/race protection, file-size limits, and undo safeguards. It is not a sandbox and does not grant additional OS privileges: commands, test scripts, and Git hooks can act with your user's full permissions. Use it only with code you trust, preferably in an isolated environment.
 
 Optional trusted user settings live in `~/.pi/agent/permission-modes.json`. For example:
 

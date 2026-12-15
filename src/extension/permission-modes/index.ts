@@ -3,7 +3,7 @@ import { Type } from 'typebox';
 import { fileURLToPath } from 'node:url';
 import { createPermissionPrompter } from '../../tui/permission-dialog.ts';
 import { registerPermissionRules, type PermissionActivity } from '../../tui/permission-rules.ts';
-import { decidePermission, SKIP_APPROVALS_MODE } from './policy.ts';
+import { decidePermission } from './policy.ts';
 import { loadPermissionRules } from './rules.ts';
 import { isMcpResourceTool, MCP_RESOURCE_SERVER_FLAG, validMcpServerName } from './mcp-resources.ts';
 import { MODE_ENTRY, restorePermissionMode } from './state.ts';
@@ -20,9 +20,9 @@ import { imageMime } from '../../tools/image-read.ts';
 
 const SKIP_APPROVALS_FLAG = 'dangerously-skip-permissions';
 const ownToolSource = fileURLToPath(new URL('../../index.ts', import.meta.url));
-export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dontAsk' | 'bypassPermissions' | typeof SKIP_APPROVALS_MODE;
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dontAsk' | 'bypassPermissions';
 const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto'];
-const labels: Record<PermissionMode, string> = { default: 'Manual', acceptEdits: 'Edits', plan: 'Plan', auto: 'Auto', dontAsk: 'No prompts', bypassPermissions: 'Bypass', [SKIP_APPROVALS_MODE]: 'Dangerous: skip approvals' };
+const labels: Record<PermissionMode, string> = { default: 'Manual', acceptEdits: 'Edits', plan: 'Plan', auto: 'Auto', dontAsk: 'No prompts', bypassPermissions: 'Bypass' };
 const planTools = new Set(['read', 'ls', 'grep', 'find', 'glob', 'git_status', 'git_diff', 'git_log', 'git_branch', 'goal_report', 'todo', 'plan', 'ask_user', 'plan_note']);
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
@@ -53,7 +53,7 @@ export function createPermissionModes(pi: ExtensionAPI, options: {
   let mode: PermissionMode = 'default';
   let launchMode: string | undefined;
   let launchError: string | undefined;
-  let skipCwd: string | undefined;
+  let bypassCwd: string | undefined;
   let bypassConfirmed = false;
   let priorTools: string[] | undefined;
   let pendingPlan: string | undefined;
@@ -71,14 +71,13 @@ export function createPermissionModes(pi: ExtensionAPI, options: {
     return { block: true as const, reason };
   };
   const isOwnTool = (name: string) => pi.getAllTools?.().find(tool => tool.name === name)?.sourceInfo.path === ownToolSource;
-  const skipAvailable = (ctx: ExtensionContext) => skipCwd === ctx.cwd && ctx.isProjectTrusted?.() === true &&
-    pi.getFlag?.(SKIP_APPROVALS_FLAG) === true && !launchError && !ctx.signal?.aborted;
-  pi.registerFlag?.(SKIP_APPROVALS_FLAG, { type: 'boolean', description: 'Skip eligible local tool approvals in a trusted project' });
+  const bypassAvailable = (ctx: ExtensionContext) => bypassCwd === ctx.cwd && bypassConfirmed && !launchError && !ctx.signal?.aborted &&
+    (launchMode === 'bypassPermissions' || pi.getFlag?.(SKIP_APPROVALS_FLAG) === true);
+  pi.registerFlag?.(SKIP_APPROVALS_FLAG, { type: 'boolean', description: 'Enable confirmed Bypass permission mode' });
   pi.registerFlag?.('permission-mode', { description: 'Permission mode (default, acceptEdits, plan, auto, dontAsk, bypassPermissions)', type: 'string' });
   pi.registerFlag?.(MCP_RESOURCE_SERVER_FLAG, { type: 'string', description: 'Allow prompts for Pi MCP resource calls to one configured server by name' });
   const allowed = (value: string): value is PermissionMode => cycle.includes(value as PermissionMode) ||
-    (value === 'dontAsk' && launchMode === value) || (value === 'bypassPermissions' && launchMode === value && bypassConfirmed) ||
-    (value === SKIP_APPROVALS_MODE && skipCwd !== undefined);
+    (value === 'dontAsk' && launchMode === value) || (value === 'bypassPermissions' && launchMode === value && bypassConfirmed);
   const change = (next: PermissionMode, persist = true) => {
     if (!allowed(next)) return false;
     if (mode !== 'plan' && next === 'plan' && pi.getActiveTools && pi.setActiveTools) {
@@ -121,25 +120,24 @@ export function createPermissionModes(pi: ExtensionAPI, options: {
     approvals.clear(); bashApprovals.clear(); denials.length = 0; pendingPlan = undefined; priorTools = undefined; mode = 'default'; turnDeclines = 0; sessionDeclines = 0;
     launchMode = pi.getFlag?.('permission-mode') as string | undefined;
     bypassConfirmed = false;
-    launchError = skipCwd = undefined;
-    if (pi.getFlag?.(SKIP_APPROVALS_FLAG) === true) {
-      if (launchMode !== undefined) launchError = `--${SKIP_APPROVALS_FLAG} cannot be combined with --permission-mode.`;
-      else if (!ctx.cwd || ctx.isProjectTrusted?.() !== true) launchError = `--${SKIP_APPROVALS_FLAG} requires a trusted project.`;
-      if (launchError) throw new Error(launchError);
-      skipCwd = ctx.cwd;
-      change(SKIP_APPROVALS_MODE, false);
-      return;
+    launchError = bypassCwd = undefined;
+    const dangerous = pi.getFlag?.(SKIP_APPROVALS_FLAG) === true;
+    if (dangerous && launchMode !== undefined && launchMode !== 'bypassPermissions') {
+      throw new Error(`--${SKIP_APPROVALS_FLAG} can only be combined with --permission-mode bypassPermissions.`);
     }
+    if (dangerous && ctx.isProjectTrusted?.() !== true) throw new Error(`--${SKIP_APPROVALS_FLAG} requires a trusted project.`);
+    if (dangerous) launchMode = 'bypassPermissions';
     if (launchMode && ![...cycle, 'dontAsk', 'bypassPermissions'].includes(launchMode as PermissionMode)) throw new Error(`Invalid permission mode: ${launchMode}`);
     if (launchMode === 'bypassPermissions') {
       if (!ctx.hasUI) throw new Error('Bypass mode requires interactive confirmation');
-      bypassConfirmed = await prompter.confirm(ctx, 'Enable Bypass mode?', 'Routine mode prompts will be skipped; existing safety checks still apply.');
+      bypassConfirmed = await prompter.confirm(ctx, 'Enable Bypass mode?', 'Routine Honeycomb permission prompts will be skipped. Platform and tool integrity checks still apply.');
       if (!bypassConfirmed) {
         launchMode = undefined;
         ctx.ui.notify('Bypass was not enabled. Staying in Manual mode.', 'warning');
         change('default');
         return;
       }
+      bypassCwd = ctx.cwd;
     }
     const restored = restorePermissionMode(ctx.sessionManager?.getBranch?.() ?? []);
     const config = loadPermissionRules(ctx.cwd, message => { if (ctx.hasUI) ctx.ui.notify(message, 'warning'); else console.warn(message); });
@@ -149,7 +147,7 @@ export function createPermissionModes(pi: ExtensionAPI, options: {
   });
   pi.on('session_shutdown', event => {
     epoch++;
-    skipCwd = undefined;
+    bypassCwd = undefined;
     approvals.clear();
     bashApprovals.clear();
     commitApprovals.clear();
@@ -158,11 +156,6 @@ export function createPermissionModes(pi: ExtensionAPI, options: {
   });
   pi.on('session_tree', (_event, ctx) => {
     approvals.clear(); denials.length = 0; pendingPlan = undefined;
-    if (mode === SKIP_APPROVALS_MODE) {
-      if (!skipAvailable(ctx)) skipCwd = undefined;
-      change(skipCwd !== undefined ? SKIP_APPROVALS_MODE : 'default', false);
-      return;
-    }
     const restored = restorePermissionMode(ctx?.sessionManager?.getBranch?.() ?? []);
     const config = ctx?.cwd ? loadPermissionRules(ctx.cwd, message => { if (ctx.hasUI) ctx.ui.notify(message, 'warning'); else console.warn(message); }) : undefined;
     const next = restored && allowed(restored) ? restored : launchMode && allowed(launchMode) ? launchMode : config?.defaultMode;
@@ -216,11 +209,10 @@ export function createPermissionModes(pi: ExtensionAPI, options: {
   pi.on('tool_call', async (event, ctx) => {
     const { toolName, input, toolCallId } = event;
     if (launchError) return block(toolName, launchError);
-    const skip = mode === SKIP_APPROVALS_MODE;
-    if (skip) {
+    const bypass = mode === 'bypassPermissions';
+    if (bypass) {
       commitApprovals.delete(toolCallId);
-      if (!skipAvailable(ctx)) return block(toolName, 'Launch consent is no longer valid for this project.');
-      if (event.parentToolCallId || !isOwnTool(toolName)) return block(toolName, 'Launch consent is only for directly called Honeycomb tools.');
+      if (!bypassAvailable(ctx)) return block(toolName, 'Bypass consent is no longer valid for this session.');
     }
     if (!availableShellTool(toolName)) return block(toolName, 'Shell unavailable on this host');
     const isCommit = toolName === 'git_commit';
@@ -238,42 +230,26 @@ export function createPermissionModes(pi: ExtensionAPI, options: {
     if (!subagentEnabled()) return deny('Subagent delegation requires an explicit request in the current direct user message.');
     const mcpResource = isMcpResourceTool(toolName);
     const imageModel = image ? ctx.model : undefined;
-    const imageEnabled = () => ctx.hasUI && ctx.isProjectTrusted?.() && ctx.model === imageModel && imageModel?.input?.includes('image') === true;
-    if (image && (!combined || !imageEnabled())) return deny('Image attachments require an interactive trusted project and an image-capable model.');
+    const imageEnabled = () => (bypass || ctx.hasUI) && ctx.isProjectTrusted?.() && ctx.model === imageModel && imageModel?.input?.includes('image') === true;
+    if (image && (!combined || !imageEnabled())) return deny('Image attachments require a trusted project and an image-capable model.');
     const mcpResourceEnabled = () => {
       const server = pi.getFlag?.(MCP_RESOURCE_SERVER_FLAG);
-      return ctx.hasUI && ctx.isProjectTrusted?.() && validMcpServerName(server) && args?.server === server;
+      return ctx.isProjectTrusted?.() === true && validMcpServerName(server) && args?.server === server &&
+        (bypass || ctx.hasUI);
     };
-    if (mcpResource && !mcpResourceEnabled()) return deny('MCP resources require an interactive trusted project and an explicit server matching --bi-mcp-resource-server.');
-    const webFetchEnabled = () => ctx.hasUI && ctx.isProjectTrusted?.() && pi.getFlag?.(WEB_FETCH_FLAG) === true && pi.getActiveTools().includes('web_fetch');
-    if (webFetch && (!combined || !webFetchEnabled())) return deny('Web fetch requires launch opt-in and an interactive trusted project.');
+    if (mcpResource && !mcpResourceEnabled()) return deny('MCP resources require a trusted project and an explicit server matching --bi-mcp-resource-server.');
+    const webFetchEnabled = () => (bypass || ctx.hasUI) && ctx.isProjectTrusted?.() && pi.getFlag?.(WEB_FETCH_FLAG) === true && pi.getActiveTools().includes('web_fetch');
+    if (webFetch && (!combined || !webFetchEnabled())) return deny('Web fetch requires launch opt-in and a trusted project.');
     if (webSearch && !getTavilyKey()) return deny(webSearchSetupTip);
-    const webSearchEnabled = () => ctx.hasUI && ctx.isProjectTrusted?.() && !!getTavilyKey() &&
+    const webSearchEnabled = () => (bypass || ctx.hasUI) && ctx.isProjectTrusted?.() && !!getTavilyKey() &&
       pi.getFlag?.(WEB_SEARCH_FLAG) === true && pi.getActiveTools().includes('web_search');
-    if (webSearch && (!combined || !webSearchEnabled())) return deny('Web search requires launch opt-in and an interactive trusted project.');
+    if (webSearch && (!combined || !webSearchEnabled())) return deny('Web search requires launch opt-in and a trusted project.');
     const load = () => loadPermissionRules(ctx.cwd, message => { if (ctx.hasUI) ctx.ui.notify(message, 'warning'); else console.warn(message); });
     const loaded = load();
     if (loaded.invalid) return deny('Invalid permission configuration; correct it before running tools.');
     const decision = decidePermission(mode, toolName, input, ctx.cwd, loaded.rules, subagent);
     if (decision.action === 'deny') return deny(decision.reason);
-    if (skip) {
-      if (decision.action !== 'allow') return deny(decision.reason);
-      if (combinedGit || ['bash', 'background', 'terminal', 'delete', 'notebook_edit'].includes(toolName)) {
-        const sessionId = ctx.sessionManager?.getSessionId?.();
-        if (!sessionId) return deny('Launch consent requires a valid session.');
-        try {
-          const key = approvalKey(ctx.cwd, toolName, args, true);
-          commitApprovals.set(toolCallId, (executionCtx, executionArgs, executionTool) => {
-            if (started !== epoch || !skipAvailable(ctx) || !skipAvailable(executionCtx) || !isOwnTool(toolName) ||
-                executionTool !== toolName || executionCtx.sessionManager.getSessionId() !== sessionId ||
-                approvalKey(executionCtx.cwd, toolName, executionArgs, true) !== key) return false;
-            const current = load();
-            return !current.invalid && decidePermission(mode, toolName, executionArgs, executionCtx.cwd, current.rules).action === 'allow';
-          });
-        } catch { return deny('Unable to identify tool call safely.'); }
-      }
-      return undefined;
-    }
+    if (bypass) return undefined;
     if (decision.action === 'allow') return undefined;
     // Only Bi's own undo handler performs a target-aware confirmation after preflight.
     // Other extensions' tools must continue through the normal gate.
@@ -375,8 +351,8 @@ export function createPermissionModes(pi: ExtensionAPI, options: {
     prompter,
     launchToolDenial(ctx: ExtensionContext, tool: string, input: unknown): string | undefined {
       if (launchError) return launchError;
-      if (mode !== SKIP_APPROVALS_MODE) return undefined;
-      if (!skipAvailable(ctx) || !isOwnTool(tool)) return 'Launch consent is not valid for this tool or project.';
+      if (mode !== 'bypassPermissions') return undefined;
+      if (!bypassAvailable(ctx)) return 'Bypass consent is not valid for this session.';
       const loaded = loadPermissionRules(ctx.cwd, () => {});
       if (loaded.invalid) return 'Invalid permission configuration.';
       const decision = decidePermission(mode, tool, input, ctx.cwd, loaded.rules);
@@ -385,10 +361,10 @@ export function createPermissionModes(pi: ExtensionAPI, options: {
     consumeCommitApproval(id: string, ctx: ExtensionContext, args: Record<string, unknown>, tool = 'git_commit', server?: string): boolean | undefined {
       const approval = commitApprovals.get(id);
       commitApprovals.delete(id);
-      if (launchError || (!ctx.hasUI && mode !== SKIP_APPROVALS_MODE) || ctx.signal?.aborted) return false;
+      if (launchError || (!ctx.hasUI && mode !== 'bypassPermissions') || ctx.signal?.aborted) return false;
       try {
         if (approval) return approval(ctx, args, tool, server);
-        if (mode === SKIP_APPROVALS_MODE) return false;
+        if (mode === 'bypassPermissions' && bypassAvailable(ctx)) return true;
         const loaded = loadPermissionRules(ctx.cwd, () => {});
         // An allow decision can skip the gate, but not the Git tool's confirmation.
         if (!loaded.invalid && decidePermission(mode, tool, args, ctx.cwd, loaded.rules).action === 'allow') return undefined;

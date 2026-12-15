@@ -49,7 +49,7 @@ test('terminal command and input cannot share an approval', async () => {
   for (const mode of ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions']) {
     assert.equal(decidePermission(mode, 'terminal', args, process.cwd()).action, 'deny');
   }
-  assert.equal(decidePermission('bypassPermissions', 'terminal', { processId: 'id', input: 'hello' }, process.cwd()).action, 'ask');
+  assert.equal(decidePermission('bypassPermissions', 'terminal', { processId: 'id', input: 'hello' }, process.cwd()).action, 'allow');
   const outcome = await createToolSystem().registry.get('terminal')!.execute(args, { workingDirectory: process.cwd(), sessionId: 'test' });
   assert.match(outcome.error ?? '', /mutually exclusive/);
 });
