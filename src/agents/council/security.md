@@ -1,6 +1,6 @@
 ---
-name: council/security
-description: Council advisor for security: threat modelling, trust boundaries, input handling, secrets, dependencies, and exploitability.
+name: security
+description: "Council advisor for security: threat modelling, trust boundaries, input handling, secrets, dependencies, and exploitability."
 modelTier: balanced
 tools: [read, grep, find, ls]
 ---

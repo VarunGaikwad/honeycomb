@@ -1,6 +1,6 @@
 ---
-name: council/ux
-description: Council advisor for user and developer experience: usability, error messages, defaults, consistency, and accessibility.
+name: ux
+description: "Council advisor for user and developer experience: usability, error messages, defaults, consistency, and accessibility."
 modelTier: balanced
 tools: [read, grep, find, ls]
 ---

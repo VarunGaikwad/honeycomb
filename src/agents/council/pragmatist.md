@@ -1,6 +1,6 @@
 ---
-name: council/pragmatist
-description: Council advisor for the simplest workable solution: reuse, implementation effort, maintenance cost, and avoiding overengineering.
+name: pragmatist
+description: "Council advisor for the simplest workable solution: reuse, implementation effort, maintenance cost, and avoiding overengineering."
 modelTier: balanced
 tools: [read, grep, find, ls]
 ---

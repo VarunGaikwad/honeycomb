@@ -1,6 +1,6 @@
 ---
-name: council/qa
-description: Council advisor for quality assurance: testability, concrete test cases, regression risk, and observability.
+name: qa
+description: "Council advisor for quality assurance: testability, concrete test cases, regression risk, and observability."
 modelTier: balanced
 tools: [read, grep, find, ls]
 ---

@@ -1,6 +1,6 @@
 ---
-name: council/jester
-description: Council advisor for reframing the problem, proposing unconventional alternatives, and attacking the obvious consensus.
+name: jester
+description: "Council advisor for reframing the problem, proposing unconventional alternatives, and attacking the obvious consensus."
 modelTier: balanced
 tools: [read, grep, find, ls]
 ---

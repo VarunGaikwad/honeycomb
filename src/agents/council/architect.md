@@ -1,6 +1,6 @@
 ---
-name: council/architect
-description: Council advisor for architecture: module boundaries, coupling, data flow, fit with existing patterns, and decision reversibility.
+name: architect
+description: "Council advisor for architecture: module boundaries, coupling, data flow, fit with existing patterns, and decision reversibility."
 modelTier: balanced
 tools: [read, grep, find, ls]
 ---

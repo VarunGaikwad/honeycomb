@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
-const PREFIX = 'council/';
+const PREFIX = '';
 const DEFAULT_AGENTS = ['architect', 'critic', 'pragmatist', 'security', 'ux'];
 const OPTIONAL_AGENTS = ['performance', 'qa', 'jester'];
 const KNOWN_AGENTS = new Set([...DEFAULT_AGENTS, ...OPTIONAL_AGENTS]);

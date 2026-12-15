@@ -1,6 +1,6 @@
 ---
-name: council/critic
-description: Council advisor that stress-tests the proposed solution: correctness, failure modes, hidden assumptions, contradictions, and missing requirements.
+name: critic
+description: "Council advisor that stress-tests the proposed solution: correctness, failure modes, hidden assumptions, contradictions, and missing requirements."
 modelTier: balanced
 tools: [read, grep, find, ls]
 ---

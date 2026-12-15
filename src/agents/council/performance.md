@@ -1,6 +1,6 @@
 ---
-name: council/performance
-description: Council advisor for performance: hot paths, algorithmic complexity, I/O, memory, concurrency, and whether optimization is warranted at all.
+name: performance
+description: "Council advisor for performance: hot paths, algorithmic complexity, I/O, memory, concurrency, and whether optimization is warranted at all."
 modelTier: balanced
 tools: [read, grep, find, ls]
 ---
