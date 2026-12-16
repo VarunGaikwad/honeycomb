@@ -1,12 +1,7 @@
 ---
 name: tailwindcss
-description: Rules for writing, reviewing, and fixing Tailwind CSS v4.x (current 4.3)
-  utility classes in TSX, JSX, HTML, and CSS. Use this whenever you edit
-  className or class attributes, touch a CSS file with @import "tailwindcss",
-  @theme, @utility, or @variant, fix Tailwind IntelliSense canonical class
-  hints (suggestCanonicalClasses), or migrate v3 to v4—even if the user never
-  says "Tailwind". Prevents v3 habits such as bg-gradient-to-*, bg-white/[0.06],
-  shadow-sm for the old look, outline-none, ring, and tailwind.config.js.
+description: >
+  Rules for writing, reviewing, and fixing Tailwind CSS v4.x (current 4.3) utility classes in TSX, JSX, HTML, and CSS. Use this whenever you edit className or class attributes, touch a CSS file with @import "tailwindcss", @theme, @utility, or @variant, fix Tailwind IntelliSense canonical class hints (suggestCanonicalClasses), or migrate v3 to v4—even if the user never says "Tailwind". Prevents v3 habits such as bg-gradient-to-*, bg-white/[0.06], shadow-sm for the old look, outline-none, ring, and tailwind.config.js.
 ---
 
 # Tailwind CSS v4.x

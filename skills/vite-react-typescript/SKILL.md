@@ -1,15 +1,6 @@
 ---
 name: vite-react-typescript
-description: Rules for writing and fixing Vite 8, React 19 and TypeScript 6/7 code in apps that
-  have vite.config.ts, tsconfig.json and .tsx files. Use whenever you edit .tsx or .ts
-  files, vite.config.ts, tsconfig files or package.json dependencies, write React
-  components or hooks, handle env variables (import.meta.env, VITE_ prefix), fix
-  TypeScript or Vite build errors, or upgrade Vite, React or TypeScript - even if the
-  user never names these tools. Prevents outdated habits such as forwardRef,
-  ReactDOM.render, Context.Provider, process.env in client code, build.rollupOptions,
-  the esbuild option, baseUrl, moduleResolution node, and a missing types array in
-  tsconfig. Reads the installed versions first and applies only the rules that match
-  them.
+description: "Rules for writing and fixing Vite 8, React 19 and TypeScript 6/7 code in apps that have vite.config.ts, tsconfig.json and .tsx files. Use whenever you edit .tsx or .ts files, vite.config.ts, tsconfig files or package.json dependencies, write React components or hooks, handle env variables (import.meta.env, VITE_ prefix), fix TypeScript or Vite build errors, or upgrade Vite, React or TypeScript - even if the user never names these tools. Prevents outdated habits such as forwardRef, ReactDOM.render, Context.Provider, process.env in client code, build.rollupOptions, the esbuild option, baseUrl, moduleResolution node, and a missing types array in tsconfig. Reads the installed versions first and applies only the rules that match them."
 ---
 
 # Vite + React + TypeScript

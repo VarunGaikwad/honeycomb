@@ -1,6 +1,7 @@
 ---
 name: tldr
-description: Give the shortest reply that still fully answers the question, leading with the answer and dropping preamble and follow-up offers. Use whenever the user asks for a short, brief, one-line, or just-the-answer reply (for example "tl;dr", "in short", "one line", "just the command", "no fluff", "saar", or the same request in any language, such as "short mein" or "ek line mein"), even if they never say "shortest".
+description: >
+  Give the shortest reply that still fully answers the question, leading with the answer and dropping preamble and follow-up offers. Use whenever the user asks for a short, brief, one-line, or just-the-answer reply (for example "tl;dr", "in short", "one line", "just the command", "no fluff", "saar", or the same request in any language, such as "short mein" or "ek line mein"), even if they never say "shortest".
 ---
 
 # Saar

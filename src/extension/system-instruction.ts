@@ -16,6 +16,9 @@ const bundledScopes = new Map([
   ['tldr', 'replies'],
   ['minimal-code', 'coding tasks'],
   ['sherlock', 'unclear requests'],
+  ['find-skills', 'skill discovery'],
+  ['tailwindcss', 'Tailwind CSS styling'],
+  ['vite-react-typescript', 'Vite, React, TypeScript development'],
 ]);
 const bundledBodies = new Map<string, string>();
 
