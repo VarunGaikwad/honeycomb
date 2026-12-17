@@ -5,7 +5,8 @@ import { relative, isAbsolute, sep } from 'node:path';
 import { BI_CONFIG } from '../config/index.ts';
 import packageJson from '../../package.json' with { type: 'json' };
 import { ASCII, fit, glyphs as g, literal, pad } from './text.ts';
-import { MASCOT_FACE, mascotFrames } from './mascot.ts';
+import { MASCOT_FACE } from './mascot.ts';
+import { MascotComponent } from './mascot-component.ts';
 
 const PANEL_MIN_WIDTH = 70;
 const FRAME_MS = 150;
@@ -13,6 +14,7 @@ const INTRO_MS = 3000;
 const flight = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1];
 
 export function createWelcomeHeader(tui: Pick<TUI, 'requestRender'>, theme: Pick<Theme, 'fg'>, ctx: Pick<ExtensionContext, 'cwd' | 'model'>, cycleKey: string, animate: boolean) {
+  const mascot = new MascotComponent();
   let frame = 0;
   let width = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -28,7 +30,10 @@ export function createWelcomeHeader(tui: Pick<TUI, 'requestRender'>, theme: Pick
       const elapsed = Date.now() - started;
       if (elapsed >= INTRO_MS) dispose();
       else frame = flight[Math.floor(elapsed / FRAME_MS) % flight.length]!;
-      if (frame !== previous && width >= PANEL_MIN_WIDTH) tui.requestRender();
+      if (frame !== previous && width >= PANEL_MIN_WIDTH) {
+        mascot.setFrame(frame);
+        tui.requestRender();
+      }
     }, FRAME_MS);
     timer.unref?.();
   }
@@ -37,7 +42,7 @@ export function createWelcomeHeader(tui: Pick<TUI, 'requestRender'>, theme: Pick
     invalidate() {},
     render(columns: number) {
       width = columns;
-      return renderHeader(columns, theme, ctx.cwd, ctx.model, cycleKey, frame);
+      return renderHeader(columns, theme, ctx.cwd, ctx.model, cycleKey, mascot);
     },
   };
 }
@@ -51,7 +56,7 @@ export function displayModel(model?: ExtensionContext['model']): string {
   return literal(model?.name || model?.id || 'No model selected');
 }
 
-export function renderHeader(width: number, theme: Pick<Theme, 'fg'>, cwd: string, model?: ExtensionContext['model'], cycleKey = 'shift+tab', frame = 0): string[] {
+export function renderHeader(width: number, theme: Pick<Theme, 'fg'>, cwd: string, model?: ExtensionContext['model'], cycleKey = 'shift+tab', mascot?: MascotComponent): string[] {
   if (width < 1) return [];
   const title = theme.fg('accent', 'Honeycomb') + theme.fg('dim', ` v${packageJson.version}`);
   const modelName = theme.fg('muted', displayModel(model));
@@ -65,7 +70,8 @@ export function renderHeader(width: number, theme: Pick<Theme, 'fg'>, cwd: strin
   const leftWidth = Math.min(42, Math.floor((width - 3) * 0.48));
   const rightWidth = width - leftWidth - 3;
   const border = (s: string) => theme.fg('accent', s);
-  const left = [theme.fg('text', 'Welcome to Honeycomb!'), ...(mascotFrames[frame] ?? mascotFrames[0]!), '', modelName, dir];
+  const mascotLines = mascot ? mascot.render(leftWidth) : [];
+  const left = [theme.fg('text', 'Welcome to Honeycomb!'), ...mascotLines, '', modelName, dir];
   const { tagline, gettingStartedTitle, gettingStarted, commandsTitle, keysTitle, commands, keys } = BI_CONFIG.ui;
   const right = [theme.fg('accent', gettingStartedTitle), gettingStarted, theme.fg('dim', tagline), '',
     theme.fg('accent', commandsTitle), ...commands.map(({ command, description }) => `${theme.fg('muted', command)} ${description}`), '',

@@ -1,59 +1,109 @@
 import { ASCII } from './text.ts';
 
-// Pixel grid from the 22px rectangles in assets/pixel_honeybee_mascot.svg (shadow omitted).
+// Cute front-facing bee. '.' = transparent (spaces get collapsed by paste/formatters).
+// A antenna, B outline/stripes, Y body, E eye, W eye shine, M mouth,
+// C wing fill, c wing edge, S stinger.
 const pixels = [
-  '     D    D     ',
-  '      D  D      ',
-  ' BBB DDDDDD BBB ',
-  'BLLLDYYYYYYDLLLB',
-  'BLLDYWDYYWDYDLLB',
-  'BLLDYDDYYDDYDLLB',
-  ' BBDYYYDDYYYDBB ',
-  '  DYYYYYYYYYYD  ',
-  '  DDDDDDDDDDDD  ',
-  '  DYYYYYYYYYYD  ',
-  '  DDDDDDDDDDDD  ',
-  '   DDYYYYYYDD   ',
-  '    DDDDDDDD    ',
-  '       DD       ',
+  '.....A....A.....',
+  '......A..A......',
+  '.ccc.BBBBBB.ccc.',
+  'cCCCBYYYYYYBCCCc',
+  'cCCBYWEYYWEYBCCc',
+  'cCCBYEEYYEEYBCCc',
+  '.ccBYYYMMYYYBcc.',
+  '..BYYYYYYYYYYB..',
+  '..BBBBBBBBBBBB..',
+  '..BYYYYYYYYYYB..',
+  '..BBBBBBBBBBBB..',
+  '...BBYYYYYYBB...',
+  '....BBBBBBBB....',
+  '.....BBBBBB.....',
+  '......SSSS......',
+  '.......SS.......',
 ];
-const colors: Record<string, number> = { B: 111, L: 255, D: 58, Y: 220, W: 231 };
+
+const W = 16;
+if (pixels.some((r) => r.length !== W)) throw new Error(`bee grid: row width != ${W}`);
+if (pixels.length % 2) throw new Error('bee grid: row count must be even');
+
+const colors: Record<string, string> = {
+  A: '92;52;8',     // Antennae
+  B: '92;52;8',     // Outline + stripes
+  Y: '246;185;26',  // Body
+  E: '40;22;2',     // Eyes
+  W: '255;255;255', // Eye shine
+  M: '65;36;2',     // Mouth
+  C: '230;241;251', // Wing fill
+  c: '133;183;235', // Wing edge
+  S: '60;34;6',     // Stinger
+};
 
 function renderPixels(grid: string[]): string[] {
-  return grid.filter((_, row) => row % 2 === 0).map((top, row) =>
-    Array.from(top, (pixel, col) => {
-      const fg = colors[pixel];
-      const bg = colors[grid[row * 2 + 1]?.[col] ?? ' '];
-      if (fg === undefined && bg === undefined) return ' ';
-      if (fg === undefined) return `\x1b[38;5;${bg}m▄\x1b[39m`;
-      return `\x1b[38;5;${fg}${bg === undefined ? '' : `;48;5;${bg}`}m▀\x1b[39;49m`;
-    }).join(''),
-  );
+  const lines: string[] = [];
+  for (let y = 0; y < grid.length; y += 2) {
+    let line = '';
+    for (let x = 0; x < W; x++) {
+      const top = colors[grid[y]![x]!];
+      const bottom = colors[grid[y + 1]?.[x] ?? '.'];
+      if (!top && !bottom) line += ' ';
+      else if (top && bottom) line += `\x1b[38;2;${top};48;2;${bottom}m▀\x1b[0m`;
+      else if (top) line += `\x1b[38;2;${top}m▀\x1b[0m`;
+      else line += `\x1b[38;2;${bottom}m▄\x1b[0m`;
+    }
+    lines.push(line);
+  }
+  return lines;
 }
 
-// Approximate the animated SVG's wing flap by raising only the wing pixels.
-const wingsUp = pixels.map((line, row) => Array.from(line, (pixel, col) => {
-  if (pixel !== ' ' && pixel !== 'B' && pixel !== 'L') return pixel;
-  const below = pixels[row + 1]?.[col];
-  return below === 'B' || below === 'L' ? below : ' ';
-}).join(''));
-const blank = ' '.repeat(pixels[0]!.length);
-const resting = ASCII ? [
-  '',
-  '    \\  /    ',
-  ' .-(o  o)-. ',
-  " '<| -- |>' ",
-  '   |====|   ',
-  '    \\==/    ',
-  '      v     ',
-] : renderPixels([blank, blank, ...pixels]);
+// Flap: move only wing pixels (C/c) up one row.
+const isWing = (p?: string) => p === 'C' || p === 'c';
+const wingsUp = (p: string[]) =>
+  p.map((line, row) =>
+    Array.from(line, (ch, col) => {
+      const below = p[row + 1]?.[col];
+      if (isWing(below)) return below!;
+      return isWing(ch) ? '.' : ch;
+    }).join(''),
+  );
+
+// Blink: eyes become a closed line.
+const blink = (p: string[]) =>
+  p.map((line, row) =>
+    row === 4 ? line.replace(/[WE]/g, 'Y') : row === 5 ? line.replace(/E/g, 'M') : line,
+  );
+
+// Antenna twitch: antennae straighten up.
+const twitch = (p: string[]) => ['......A..A......', '......A..A......', ...p.slice(2)];
+
+const blank = '.'.repeat(W);
+// Hover: top padding 0–2 inside an 18-row canvas.
+const at = (p: string[], top: number) =>
+  renderPixels([...Array(top).fill(blank), ...p, ...Array(2 - top).fill(blank)]);
+
+const up = wingsUp(pixels);
+
+const resting = ASCII
+  ? [
+      '    \\  /    ',
+      '  _(o  o)_  ',
+      ' (_| \\/ |_) ',
+      '   |====|   ',
+      '   |====|   ',
+      '    \\__/    ',
+      '     \\/     ',
+    ]
+  : at(pixels, 2);
 
 export const MASCOT_FACE = '<(o.o)>';
-export const mascotFrames = ASCII ? [resting] : [
-  resting,
-  renderPixels([blank, blank, ...wingsUp]),
-  renderPixels([blank, ...pixels, blank]),
-  renderPixels([blank, ...wingsUp, blank]),
-  renderPixels([...pixels, blank, blank]),
-  renderPixels([...wingsUp, blank, blank]),
-];
+export const mascotFrames = ASCII
+  ? [resting]
+  : [
+      resting,
+      at(up, 2),
+      at(pixels, 1),
+      at(up, 1),
+      at(pixels, 0),
+      at(twitch(up), 0),
+      at(blink(pixels), 1),
+      at(up, 1),
+    ];
